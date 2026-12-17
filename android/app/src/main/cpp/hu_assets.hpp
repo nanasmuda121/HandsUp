@@ -93,8 +93,17 @@ struct WorldPart {
     uint32_t indexCount = 0;
 #ifndef HU_HEADLESS_TEST
     GLuint vao = 0, vbo = 0, ebo = 0;
+    std::vector<StaticVert> cpuVerts;
+    std::vector<uint32_t> cpuIdx;
 #endif
+    void DestroyCpu() {
+#ifndef HU_HEADLESS_TEST
+        std::vector<StaticVert>().swap(cpuVerts);
+        std::vector<uint32_t>().swap(cpuIdx);
+#endif
+    }
     void Destroy() {
+        DestroyCpu();
 #ifndef HU_HEADLESS_TEST
         if (ebo) { glDeleteBuffers(1, &ebo); ebo = 0; }
         if (vbo) { glDeleteBuffers(1, &vbo); vbo = 0; }
@@ -126,8 +135,17 @@ struct CharPart {
     uint32_t indexCount = 0;
 #ifndef HU_HEADLESS_TEST
     GLuint vao = 0, vbo = 0, ebo = 0;
+    std::vector<StaticVert> cpuVerts;
+    std::vector<uint32_t> cpuIdx;
 #endif
+    void DestroyCpu() {
+#ifndef HU_HEADLESS_TEST
+        std::vector<StaticVert>().swap(cpuVerts);
+        std::vector<uint32_t>().swap(cpuIdx);
+#endif
+    }
     void Destroy() {
+        DestroyCpu();
 #ifndef HU_HEADLESS_TEST
         if (ebo) { glDeleteBuffers(1, &ebo); ebo = 0; }
         if (vbo) { glDeleteBuffers(1, &vbo); vbo = 0; }
@@ -258,7 +276,21 @@ public:
         return it != models.end() ? &it->second : nullptr;
     }
 
-    bool LoadFromMemory(const uint8_t* data, size_t size) {
+    void ReleaseStaticCpuAndBatchedGpu() {
+        for (auto& kv : models) {
+            bool keepGpu = kv.first.rfind("veh_", 0) == 0 || kv.first.rfind("wpn_", 0) == 0 || kv.first == "prop_medkit";
+            for (auto& p : kv.second.lod0) {
+                p.DestroyCpu();
+                if (!keepGpu) p.Destroy();
+            }
+            for (auto& p : kv.second.lod1) {
+                p.DestroyCpu();
+                if (!keepGpu) p.Destroy();
+            }
+        }
+    }
+
+    bool LoadFromMemory(const uint8_t* data, size_t size, bool retainCpu = false) {
         Destroy();
         if (!data || size < 20 || std::memcmp(data, "HUPK", 4) != 0) return false;
         ByteReader br(data + 4, size - 4);
@@ -316,7 +348,12 @@ public:
                 if (!br.Read(verts.data(), verts.size() * sizeof(StaticVert))) return false;
                 if (!br.Read(idx.data(), idx.size() * sizeof(uint32_t))) return false;
 #ifndef HU_HEADLESS_TEST
-                if (wp.vertCount > 0 && wp.indexCount > 0) {
+                if (retainCpu) {
+                    wp.cpuVerts = verts;
+                    wp.cpuIdx = idx;
+                }
+                bool isDynamic = key.rfind("veh_", 0) == 0 || key.rfind("wpn_", 0) == 0 || key == "prop_medkit" || !retainCpu;
+                if (isDynamic && wp.vertCount > 0 && wp.indexCount > 0) {
                     glGenVertexArrays(1, &wp.vao);
                     glGenBuffers(1, &wp.vbo);
                     glGenBuffers(1, &wp.ebo);
@@ -332,6 +369,8 @@ public:
                     glEnableVertexAttribArray(4); glVertexAttribPointer(4, 4, GL_FLOAT, GL_FALSE, sizeof(StaticVert), (void*)offsetof(StaticVert, col));
                     glBindVertexArray(0);
                 }
+#else
+                (void)retainCpu;
 #endif
                 return true;
             };

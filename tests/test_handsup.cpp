@@ -5,6 +5,7 @@
 #include "../android/app/src/main/cpp/hu_world.hpp"
 #include "../android/app/src/main/cpp/hu_story.hpp"
 #include "../android/app/src/main/cpp/hu_entities.hpp"
+#include "../android/app/src/main/cpp/hu_ui.hpp"
 
 #include <cassert>
 #include <cstdio>
@@ -173,6 +174,66 @@ int main() {
         story.TriggerEnding(EndingId::BROTHERS);
         assert(story.activeEnding == EndingId::BROTHERS && story.allMissionsFinished);
         std::printf("[PASS] World, Collisions, Police Systems, Chapters & Endings verified\n");
+
+        // 6. Verify DPI-scaled Touch Controls Layout, Ergonomics, Zero Overlap & RotateY consistency
+        struct DispSpec { float w, h, d, sL, sT, sR, sB; };
+        DispSpec specs[] = {
+            {1280.0f, 720.0f, 2.0f, 0, 0, 0, 0},
+            {2400.0f, 1080.0f, 2.75f, 92.0f, 0, 44.0f, 32.0f},
+            {3120.0f, 1440.0f, 3.5f, 110.0f, 0, 48.0f, 38.0f},
+        };
+        auto overlaps = [](const TouchButtonRect& a, const TouchButtonRect& b) {
+            if (!a.Valid() || !b.Valid()) return false;
+            return !(a.x1 <= b.x0 || b.x1 <= a.x0 || a.y1 <= b.y0 || b.y1 <= a.y0);
+        };
+        auto inBounds = [](const TouchButtonRect& r, float W, float H) {
+            return !r.Valid() || (r.x0 >= 0.0f && r.y0 >= 0.0f && r.x1 <= W && r.y1 <= H);
+        };
+        for (const auto& sp : specs) {
+            GameUI ui;
+            ui.Begin(sp.w, sp.h, sp.d, sp.sL, sp.sT, sp.sR, sp.sB);
+            ui.ComputeMainMenuLayout();
+            assert(inBounds(ui.btnStartNew, sp.w, sp.h) && inBounds(ui.btnStartFree, sp.w, sp.h));
+            assert(!overlaps(ui.btnStartNew, ui.btnStartFree));
+            assert(ui.btnStartNew.Height() >= 48.0f * ui.dp && ui.btnStartFree.Height() >= 48.0f * ui.dp);
+            assert(ui.padRadius >= 52.0f * ui.dp && ui.padDefaultCenter.x - ui.padRadius >= sp.sL);
+
+            for (int mode = 0; mode < 2; ++mode) {
+                Actor testPl = *ents.Player();
+                testPl.vehicleIdx = (mode == 1) ? 0 : -1;
+                story.wantedStars = 3;
+                story.arrestPromptActive = (mode == 0);
+                ui.ComputeControlsLayout(story, &testPl);
+                TouchButtonRect btns[] = {
+                    ui.btnFire, ui.btnJump, ui.btnSprint, ui.btnEnterCar,
+                    ui.btnWeapon, ui.btnPhone, ui.btnPause, ui.btnHandsUp
+                };
+                assert(ui.btnFire.Width() >= 84.0f * ui.dp && ui.btnFire.Height() >= 80.0f * ui.dp);
+                assert(ui.btnEnterCar.Width() >= 84.0f * ui.dp && ui.btnEnterCar.Height() >= 46.0f * ui.dp);
+                assert(ui.btnPhone.Height() >= 34.0f * ui.dp && ui.btnPause.Height() >= 34.0f * ui.dp);
+                for (int i = 0; i < 8; ++i) {
+                    assert(inBounds(btns[i], sp.w, sp.h));
+                    for (int j = i + 1; j < 8; ++j) {
+                        assert(!overlaps(btns[i], btns[j]));
+                    }
+                    if (btns[i].Valid()) {
+                        // Must not overlap joystick circle
+                        assert(btns[i].x0 >= ui.padDefaultCenter.x + ui.padRadius * 0.5f ||
+                               btns[i].y1 <= ui.padDefaultCenter.y - ui.padRadius);
+                    }
+                }
+            }
+        }
+        // Verify RotateY batch transform matches Mat4::RotateY identically
+        for (float yaw : {0.0f, kPi * 0.5f, kPi, kPi * 1.5f}) {
+            Vec3 p{1.7f, 2.3f, -4.1f};
+            Mat4 M = Mat4::RotateY(yaw);
+            Vec3 rMat{M.m[0]*p.x + M.m[4]*p.y + M.m[8]*p.z, p.y, M.m[2]*p.x + M.m[6]*p.y + M.m[10]*p.z};
+            float cy = std::cos(yaw), sy = std::sin(yaw);
+            Vec3 rFast{p.x * cy + p.z * sy, p.y, -p.x * sy + p.z * cy};
+            assert((rMat - rFast).Len() < 1e-5f);
+        }
+        std::printf("[PASS] Multi-DPI Mobile Controls (0 overlaps, ergonomic dp sizes) & Batch Transform verified\n");
     }
 
     std::printf("=== ALL TESTS PASSED ===\n");

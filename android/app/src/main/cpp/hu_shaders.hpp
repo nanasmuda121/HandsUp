@@ -85,7 +85,7 @@ private:
 
 class ShaderBank {
 public:
-    GLShader shadow, skinnedShadow, worldPbr, skinnedPbr, sky, ui, fx;
+    GLShader shadow, skinnedShadow, worldPbr, skinnedPbr, sky, blit, ui, fx;
 
     bool CompileAll() {
         bool ok = true;
@@ -94,6 +94,7 @@ public:
         ok &= worldPbr.Compile(kWorldVS, kPbrFS, "WorldPBR");
         ok &= skinnedPbr.Compile(kSkinnedVS, kPbrFS, "SkinnedPBR");
         ok &= sky.Compile(kSkyVS, kSkyFS, "Sky");
+        ok &= blit.Compile(kSkyVS, kBlitFS, "Blit");
         ok &= ui.Compile(kUIVS, kUIFS, "UI");
         ok &= fx.Compile(kFxVS, kFxFS, "FX");
         return ok;
@@ -102,7 +103,7 @@ public:
     void DestroyAll() {
         shadow.Destroy(); skinnedShadow.Destroy();
         worldPbr.Destroy(); skinnedPbr.Destroy();
-        sky.Destroy(); ui.Destroy(); fx.Destroy();
+        sky.Destroy(); blit.Destroy(); ui.Destroy(); fx.Destroy();
     }
 
 private:
@@ -248,6 +249,7 @@ uniform vec3 u_groundCol;
 uniform vec3 u_fogCol;
 uniform float u_fogDensity;
 uniform float u_nightFactor;
+uniform float u_shadowInv;
 
 // Dynamic police siren / muzzle / streetlamp light
 uniform vec3 u_sirenPos;
@@ -258,19 +260,21 @@ uniform float u_muzzlePow;
 out vec4 fragColor;
 
 float ShadowPCF(vec4 lp, vec3 N, vec3 L) {
-    if (u_hasShadow == 0) return 1.0;
+    if (u_hasShadow <= 0) return 1.0;
     vec3 proj = lp.xyz / max(0.001, lp.w) * 0.5 + 0.5;
     if (proj.x < 0.0 || proj.x > 1.0 || proj.y < 0.0 || proj.y > 1.0 || proj.z > 1.0) return 1.0;
-    float bias = max(0.0015, 0.004 * (1.0 - max(0.0, dot(N, L))));
-    vec2 texel = vec2(1.0 / 1024.0);
-    float vis = 0.0;
-    for (int x = -1; x <= 1; ++x) {
-        for (int y = -1; y <= 1; ++y) {
-            float d = texture(u_shadowMap, proj.xy + vec2(float(x), float(y)) * texel).r;
-            vis += (proj.z - bias <= d) ? 1.0 : 0.0;
-        }
+    float bias = max(0.0018, 0.0045 * (1.0 - max(0.0, dot(N, L))));
+    if (u_hasShadow == 1) {
+        float d = texture(u_shadowMap, proj.xy).r;
+        return (proj.z - bias <= d) ? 1.0 : 0.0;
     }
-    return vis / 9.0;
+    vec2 texel = vec2(max(u_shadowInv, 0.0009)) * 0.75;
+    float vis = 0.0;
+    vis += (proj.z - bias <= texture(u_shadowMap, proj.xy + vec2(-texel.x, -texel.y)).r) ? 0.25 : 0.0;
+    vis += (proj.z - bias <= texture(u_shadowMap, proj.xy + vec2( texel.x, -texel.y)).r) ? 0.25 : 0.0;
+    vis += (proj.z - bias <= texture(u_shadowMap, proj.xy + vec2(-texel.x,  texel.y)).r) ? 0.25 : 0.0;
+    vis += (proj.z - bias <= texture(u_shadowMap, proj.xy + vec2( texel.x,  texel.y)).r) ? 0.25 : 0.0;
+    return vis;
 }
 
 vec3 ACESFilmic(vec3 x) {
@@ -420,6 +424,16 @@ void main() {
     }
 
     fragColor = vec4(col, 1.0);
+}
+)";
+
+    static constexpr const char* kBlitFS = R"(#version 300 es
+precision mediump float;
+in vec2 v_ndc;
+uniform sampler2D u_tex;
+out vec4 fragColor;
+void main() {
+    fragColor = texture(u_tex, v_ndc * 0.5 + 0.5);
 }
 )";
 

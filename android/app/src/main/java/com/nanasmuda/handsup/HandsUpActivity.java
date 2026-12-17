@@ -89,9 +89,16 @@ public class HandsUpActivity extends NativeActivity {
             if (modes != null) {
                 for (Display.Mode m : modes) {
                     if (m.getPhysicalWidth() == cur.getPhysicalWidth()
-                            && m.getPhysicalHeight() == cur.getPhysicalHeight()
-                            && m.getRefreshRate() > best.getRefreshRate() + 0.1f) {
-                        best = m;
+                            && m.getPhysicalHeight() == cur.getPhysicalHeight()) {
+                        float hz = m.getRefreshRate();
+                        // Prefer stable 60Hz over 120Hz for open-world 3D thermal consistency
+                        if (hz >= 59.0f && hz <= 62.0f) {
+                            best = m;
+                            break;
+                        }
+                        if (hz > best.getRefreshRate() + 0.1f && hz <= 92.0f) {
+                            best = m;
+                        }
                     }
                 }
             }
@@ -112,7 +119,7 @@ public class HandsUpActivity extends NativeActivity {
             Surface sf = holder.getSurface();
             if (sf == null || !sf.isValid()) return;
             if (maxRefreshHz <= 1.0f) requestMaxRefreshRate();
-            float targetHz = (maxRefreshHz > 1.0f) ? maxRefreshHz : 120.0f;
+            float targetHz = (maxRefreshHz >= 59.0f) ? Math.min(maxRefreshHz, 60.0f) : 60.0f;
             if (Build.VERSION.SDK_INT >= 31) {
                 sf.setFrameRate(targetHz, Surface.FRAME_RATE_COMPATIBILITY_DEFAULT, Surface.CHANGE_FRAME_RATE_ALWAYS);
             } else if (Build.VERSION.SDK_INT >= 30) {
@@ -192,33 +199,42 @@ public class HandsUpActivity extends NativeActivity {
         runOnUiThread(this::finish);
     }
 
+    public float getDisplayDensity() {
+        try {
+            return getResources().getDisplayMetrics().density;
+        } catch (Throwable ignored) {
+            return 2.0f;
+        }
+    }
+
     public byte[] buildFontAtlas(float[] metricsOut) {
-        final int W = 1024, H = 512, CELL = 64, COLS = 16;
+        final int W = 2048, H = 1024, CELL = 128, COLS = 16;
         Bitmap bmp = Bitmap.createBitmap(W, H, Bitmap.Config.ARGB_8888);
         Canvas cv = new Canvas(bmp);
         cv.drawColor(Color.TRANSPARENT);
 
         Paint p = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.SUBPIXEL_TEXT_FLAG);
         p.setColor(Color.WHITE);
-        p.setTextSize(38f);
+        final float textPx = 76f;
+        p.setTextSize(textPx);
         p.setTypeface(Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD));
 
-        float baselineInCell = 46f;
+        float baselineInCell = 92f;
         int n = GLYPHS.length();
         for (int i = 0; i < n; i++) {
             String ch = GLYPHS.substring(i, i + 1);
             int col = i % COLS;
             int row = i / COLS;
-            float cx = col * CELL + 6f;
+            float cx = col * CELL + 12f;
             float cy = row * CELL + baselineInCell;
             cv.drawText(ch, cx, cy, p);
 
             float adv = p.measureText(ch);
-            float padL = 4f;
+            float padL = 8f;
             float x0 = col * CELL + padL;
-            float x1 = x0 + adv + 4f;
-            float y0 = row * CELL + 6f;
-            float y1 = (row + 1) * CELL - 4f;
+            float x1 = x0 + adv + 8f;
+            float y0 = row * CELL + 12f;
+            float y1 = (row + 1) * CELL - 8f;
 
             int k = i * 6;
             if (metricsOut != null && k + 5 < metricsOut.length) {
@@ -226,7 +242,7 @@ public class HandsUpActivity extends NativeActivity {
                 metricsOut[k + 1] = y0 / H;
                 metricsOut[k + 2] = x1 / W;
                 metricsOut[k + 3] = y1 / H;
-                metricsOut[k + 4] = adv / 38f;
+                metricsOut[k + 4] = adv / textPx;
                 metricsOut[k + 5] = (x1 - x0) / (y1 - y0);
             }
         }
