@@ -54,7 +54,7 @@ public:
     std::string glyphChars;
     GLuint vao = 0, vbo = 0;
     std::vector<UIVert> verts;
-    float sw = 1280.0f, sh = 720.0f;
+    float scrW = 1280.0f, scrH = 720.0f;
     float safeL = 0, safeT = 0, safeR = 0, safeB = 0;
 
     bool showPhoneMenu = false;
@@ -102,7 +102,7 @@ public:
     }
 
     void Begin(float w, float h, float sL, float sT, float sR, float sB) {
-        sw = w; sh = h;
+        scrW = w; scrH = h;
         safeL = sL; safeT = sT; safeR = sR; safeB = sB;
         verts.clear();
     }
@@ -191,7 +191,7 @@ public:
 
     void RenderMainMenu(const GLShader& sh, float t) {
         // Cinematic dark vignette overlay over live 3D San Veyra street flyover
-        PushQuad(0, 0, sw, sh, {0.03f, 0.04f, 0.06f, 0.55f});
+        PushQuad(0, 0, scrW, scrH, {0.03f, 0.04f, 0.06f, 0.55f});
         float lx = 48.0f + safeL;
         float ty = 48.0f + safeT;
 
@@ -201,12 +201,12 @@ public:
         DrawText(sh, "NO ONE IS UNTOUCHABLE  |  SAN VEYRA 2004", lx, ty + 82.0f, 18.0f, {0.95f, 0.76f, 0.24f, 1.0f});
         DrawText(sh, "Pablo O'conner & Lil Tatang vs Detective Richard Morrison", lx, ty + 112.0f, 16.0f, {0.82f, 0.85f, 0.90f, 0.95f});
 
-        btnStartNew = {lx, sh - 210.0f - safeB, lx + 310.0f, sh - 150.0f - safeB};
-        btnStartFree = {lx, sh - 135.0f - safeB, lx + 310.0f, sh - 75.0f - safeB};
+        btnStartNew = {lx, scrH - 210.0f - safeB, lx + 310.0f, scrH - 150.0f - safeB};
+        btnStartFree = {lx, scrH - 135.0f - safeB, lx + 310.0f, scrH - 75.0f - safeB};
         DrawButton(sh, btnStartNew, "MULAI CERITA (CHAPTER 1-6)", {0.72f, 0.12f, 0.14f, 0.92f}, {0.96f, 0.78f, 0.26f, 1.0f}, {1, 1, 1, 1}, 17.0f);
         DrawButton(sh, btnStartFree, "FREE ROAM SAN VEYRA", {0.10f, 0.14f, 0.22f, 0.90f}, {0.42f, 0.62f, 0.95f, 1.0f}, {1, 1, 1, 1}, 17.0f);
         float pulse = 0.6f + 0.4f * std::sin(t * 2.5f);
-        DrawText(sh, "6 Chapters  |  4 Endings  |  Wanted 1-6  |  Open World PBR", lx, sh - 52.0f - safeB, 14.0f, {0.78f, 0.82f, 0.88f, pulse});
+        DrawText(sh, "6 Chapters  |  4 Endings  |  Wanted 1-6  |  Open World PBR", lx, scrH - 52.0f - safeB, 14.0f, {0.78f, 0.82f, 0.88f, pulse});
         Flush(sh, false);
     }
 
@@ -217,13 +217,13 @@ public:
 
         // 1. Live Channel 4 Breaking News Ticker (bottom-center strip)
         float tickH = 26.0f;
-        PushQuad(0, sh - tickH, sw, sh, {0.04f, 0.05f, 0.08f, 0.86f});
-        PushQuad(0, sh - tickH, 130.0f, sh, {0.75f, 0.10f, 0.12f, 0.95f});
-        DrawText(sh, "CH 4 NEWS", 14.0f + safeL * 0.3f, sh - tickH + 4.0f, 15.0f, {1, 1, 1, 1});
-        DrawText(sh, story.newsHeadline, 142.0f, sh - tickH + 5.0f, 14.0f, {0.94f, 0.94f, 0.96f, 0.95f});
+        PushQuad(0, scrH - tickH, scrW, scrH, {0.04f, 0.05f, 0.08f, 0.86f});
+        PushQuad(0, scrH - tickH, 130.0f, scrH, {0.75f, 0.10f, 0.12f, 0.95f});
+        DrawText(sh, "CH 4 NEWS", 14.0f + safeL * 0.3f, scrH - tickH + 4.0f, 15.0f, {1, 1, 1, 1});
+        DrawText(sh, story.newsHeadline, 142.0f, scrH - tickH + 5.0f, 14.0f, {0.94f, 0.94f, 0.96f, 0.95f});
 
         // 2. Top-Right Crime HUD: Cash, Respect, Weapon, Wanted Stars (1-6)
-        float rx = sw - 260.0f - safeR;
+        float rx = scrW - 260.0f - safeR;
         float ty = 14.0f + safeT;
         PushQuad(rx, ty, rx + 244.0f, ty + 114.0f, {0.05f, 0.06f, 0.09f, 0.72f});
         PushOutline(rx, ty, rx + 244.0f, ty + 114.0f, 1.5f, {0.92f, 0.72f, 0.22f, 0.65f});
@@ -297,7 +297,7 @@ public:
         // 4. Active Mission Objective Banner (top center)
         if (const MissionDef* m = story.CurrentMission()) {
             if (!story.allMissionsFinished) {
-                float cx = sw * 0.5f;
+                float cx = scrW * 0.5f;
                 PushQuad(cx - 210.0f, ty, cx + 210.0f, ty + 54.0f, {0.04f, 0.05f, 0.08f, 0.72f});
                 DrawText(sh, m->chapterTitle, cx - TextWidth(m->chapterTitle, 13.0f) * 0.5f, ty + 4.0f, 13.0f, {0.96f, 0.78f, 0.25f, 1.0f});
                 std::string obj = story.missionActive
@@ -319,8 +319,8 @@ public:
         // 6. Cutscene Overlay / Dialogue Box
         if (story.inCutscene && story.cutsceneCursor < story.cutsceneLines.size()) {
             const auto& dl = story.cutsceneLines[story.cutsceneCursor];
-            float bx0 = 80.0f + safeL, bx1 = sw - 80.0f - safeR;
-            float by0 = sh - 165.0f - safeB, by1 = sh - 36.0f - safeB;
+            float bx0 = 80.0f + safeL, bx1 = scrW - 80.0f - safeR;
+            float by0 = scrH - 165.0f - safeB, by1 = scrH - 36.0f - safeB;
             PushQuad(bx0, by0, bx1, by1, {0.04f, 0.04f, 0.06f, 0.90f});
             PushOutline(bx0, by0, bx1, by1, 2.0f, {0.95f, 0.76f, 0.24f, 0.95f});
             DrawText(sh, dl.speaker, bx0 + 20.0f, by0 + 14.0f, 20.0f, {0.96f, 0.78f, 0.26f, 1.0f});
@@ -333,7 +333,7 @@ public:
 
         // 7. Final Chapter 6 Ending Choice Overlay (4 Endings!)
         if (story.awaitingFinalChoice) {
-            float cx = sw * 0.5f, cy = sh * 0.5f;
+            float cx = scrW * 0.5f, cy = scrH * 0.5f;
             PushQuad(cx - 330.0f, cy - 175.0f, cx + 330.0f, cy + 175.0f, {0.04f, 0.04f, 0.07f, 0.94f});
             PushOutline(cx - 330.0f, cy - 175.0f, cx + 330.0f, cy + 175.0f, 2.5f, {0.95f, 0.24f, 0.24f, 1.0f});
             DrawText(sh, "CHAPTER 6 - HANDS UP: PILIH TAKDIRMU", cx - 210.0f, cy - 155.0f, 20.0f, {0.98f, 0.82f, 0.28f, 1.0f});
@@ -359,7 +359,7 @@ public:
 
         // Ending Banner after finishing
         if (story.activeEnding != EndingId::NONE) {
-            float cx = sw * 0.5f;
+            float cx = scrW * 0.5f;
             const char* etitle = "ENDING";
             if (story.activeEnding == EndingId::THE_KING) etitle = "ENDING: THE KING - PENGUASA SAN VEYRA";
             else if (story.activeEnding == EndingId::BROTHERS) etitle = "ENDING: BROTHERS - KELUAR BERSAMA";
@@ -378,13 +378,13 @@ public:
 
         // 9. Touch Controls (Left Analog Pad + Right Action Buttons)
         float padCx = 108.0f + safeL;
-        float padCy = sh - 125.0f - safeB;
+        float padCy = scrH - 125.0f - safeB;
         PushCircle(padCx, padCy, 56.0f, {0.08f, 0.10f, 0.14f, 0.48f}, 24);
         Vec2 knob = touch.moveActive ? (Vec2{padCx, padCy} + touch.moveAxis * 34.0f) : Vec2{padCx, padCy};
         PushCircle(knob.x, knob.y, 24.0f, {0.95f, 0.76f, 0.24f, 0.80f}, 18);
 
-        float rEdge = sw - 26.0f - safeR;
-        float bEdge = sh - 46.0f - safeB;
+        float rEdge = scrW - 26.0f - safeR;
+        float bEdge = scrH - 46.0f - safeB;
         btnFire = {rEdge - 92.0f, bEdge - 92.0f, rEdge, bEdge};
         btnEnterCar = {rEdge - 180.0f, bEdge - 84.0f, rEdge - 102.0f, bEdge - 20.0f};
         btnJump = {rEdge - 92.0f, bEdge - 172.0f, rEdge - 8.0f, bEdge - 106.0f};
@@ -409,7 +409,7 @@ public:
 
         // Arrest / Hands Up button when pursued at close range
         if (story.arrestPromptActive || story.wantedStars >= 1) {
-            btnHandsUp = {sw * 0.5f - 95.0f, sh - 96.0f - safeB, sw * 0.5f + 95.0f, sh - 52.0f - safeB};
+            btnHandsUp = {scrW * 0.5f - 95.0f, scrH - 96.0f - safeB, scrW * 0.5f + 95.0f, scrH - 52.0f - safeB};
             Vec4 hCol = story.arrestPromptActive ? Vec4{0.86f, 0.22f, 0.18f, 0.94f} : Vec4{0.18f, 0.20f, 0.26f, 0.75f};
             DrawButton(sh, btnHandsUp, "HANDS UP (MENYERAH)", hCol, {0.98f, 0.82f, 0.28f, 1.0f}, {1, 1, 1, 1}, 14.0f);
         } else {
@@ -418,17 +418,17 @@ public:
 
         if (toastTimer > 0.0f && !toastMsg.empty()) {
             float tw = TextWidth(toastMsg, 17.0f);
-            float tx = (sw - tw) * 0.5f;
-            PushQuad(tx - 16.0f, sh * 0.22f, tx + tw + 16.0f, sh * 0.22f + 34.0f, {0.04f, 0.05f, 0.08f, 0.86f});
-            DrawText(sh, toastMsg, tx, sh * 0.22f + 8.0f, 17.0f, {0.98f, 0.85f, 0.30f, 1.0f});
+            float tx = (scrW - tw) * 0.5f;
+            PushQuad(tx - 16.0f, scrH * 0.22f, tx + tw + 16.0f, scrH * 0.22f + 34.0f, {0.04f, 0.05f, 0.08f, 0.86f});
+            DrawText(sh, toastMsg, tx, scrH * 0.22f + 8.0f, 17.0f, {0.98f, 0.85f, 0.30f, 1.0f});
         }
         Flush(sh, false);
     }
 
 private:
     void RenderPhoneMenu(const GLShader& sh, const GameStoryState& story, const SanVeyraWorld& world, const Actor* pl) {
-        float px0 = sw * 0.14f, px1 = sw * 0.86f;
-        float py0 = sh * 0.10f, py1 = sh * 0.88f;
+        float px0 = scrW * 0.14f, px1 = scrW * 0.86f;
+        float py0 = scrH * 0.10f, py1 = scrH * 0.88f;
         PushQuad(px0, py0, px1, py1, {0.05f, 0.06f, 0.09f, 0.95f});
         PushOutline(px0, py0, px1, py1, 2.5f, {0.94f, 0.76f, 0.26f, 1.0f});
         DrawText(sh, "LOS O'CONNERS NETWORK  |  2004 SAN VEYRA", px0 + 22.0f, py0 + 14.0f, 19.0f, {0.98f, 0.82f, 0.28f, 1.0f});
