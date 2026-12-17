@@ -989,22 +989,26 @@ public:
     void UpdateTrafficAndPoliceVehicles(float dt) {
         Actor* pl = entities.Player();
         if (!pl) return;
-        sirenPhase += dt * 7.5f;
-        nearestSirenPos = {0, -100.0f, 0};
-        nearestSirenCol = {0, 0, 0};
+        entities.sirenPhase += dt * 7.5f;
+        entities.nearestSirenPos = {0, -100.0f, 0};
+        entities.nearestSirenCol = {0, 0, 0};
         float bestSirenDist = 42.0f;
+        auto updateSirenLight = [&](const Vehicle& v) {
+            if (!v.sirenOn) return;
+            float d = (v.pos - pl->pos).Len();
+            if (d < bestSirenDist) {
+                bestSirenDist = d;
+                entities.nearestSirenPos = v.pos + Vec3{0, 1.9f, 0};
+                entities.nearestSirenCol = (std::fmod(entities.sirenPhase, 2.0f) < 1.0f)
+                    ? Vec3{1.0f, 0.14f, 0.14f}
+                    : Vec3{0.16f, 0.45f, 1.0f};
+            }
+        };
 
         for (size_t i = 0; i < entities.vehicles.size(); ++i) {
             Vehicle& v = entities.vehicles[i];
             if (v.driverActorIdx == 0) {
-                if (v.sirenOn) {
-                    float d = (v.pos - pl->pos).Len();
-                    if (d < bestSirenDist) {
-                        bestSirenDist = d;
-                        nearestSirenPos = v.pos + Vec3{0, 1.9f, 0};
-                        nearestSirenCol = (std::fmod(sirenPhase, 2.0f) < 1.0f) ? Vec3{1.0f, 0.14f, 0.14f} : Vec3{0.16f, 0.45f, 1.0f};
-                    }
-                }
+                updateSirenLight(v);
                 continue;
             }
             if (v.playerOwned) continue;
@@ -1035,14 +1039,7 @@ public:
             } else {
                 v.pos = res;
             }
-            if (v.sirenOn) {
-                float d = (v.pos - pl->pos).Len();
-                if (d < bestSirenDist) {
-                    bestSirenDist = d;
-                    nearestSirenPos = v.pos + Vec3{0, 1.9f, 0};
-                    nearestSirenCol = (std::fmod(sirenPhase, 2.0f) < 1.0f) ? Vec3{1.0f, 0.14f, 0.14f} : Vec3{0.16f, 0.45f, 1.0f};
-                }
-            }
+            updateSirenLight(v);
         }
     }
 
