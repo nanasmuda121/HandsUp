@@ -1,0 +1,7 @@
+{
+  global:
+    ANativeActivity_onCreate;
+    Java_com_nanasmuda_handsup_HandsUpActivity_nativeOnTextResult;
+  local:
+    *;
+};
