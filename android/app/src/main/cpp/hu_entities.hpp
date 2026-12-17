@@ -468,4 +468,38 @@ public:
     }
 };
 
+// Computes character-local weapon transform aligned directly from forearm->hand axis
+// (immune to per-rig B_HAND_R rest Euler roll; aligns firearm -Z barrel & +Y top sight cleanly).
+inline Mat4 BuildWeaponAttachmentMatrix(const CharSkeletonEval& skel, const WeaponSpec& ws, bool isAiming, float aimPitch = 0.0f) {
+    Vec3 handP = skel.worldPos[B_HAND_R];
+    Vec3 fore = handP - skel.worldPos[B_FARM_R];
+    Vec3 foreDir = (fore.LenSq() > 1e-6f) ? fore.Normalized() : Vec3{0.0f, -0.5f, 0.86f};
+
+    Vec3 wX, wY, wZ, origin;
+    if (!ws.isMelee) {
+        Vec3 barrel = isAiming
+            ? Vec3{0.05f, std::sin(ClampF(aimPitch, -0.5f, 0.5f)), std::cos(ClampF(aimPitch, -0.5f, 0.5f))}.Normalized()
+            : foreDir;
+        wZ = barrel * -1.0f; // Firearm GLBs have muzzle along local -Z
+        Vec3 upRef = (std::abs(wZ.y) > 0.90f) ? Vec3{0.0f, 0.0f, -1.0f} : Vec3{0.0f, 1.0f, 0.0f};
+        wX = upRef.Cross(wZ).Normalized();
+        wY = wZ.Cross(wX).Normalized();
+        origin = handP + wY * 0.025f - wZ * ws.gripZ;
+    } else {
+        wY = isAiming ? Vec3{0.0f, 0.35f, 0.94f}.Normalized()
+                      : Vec3{foreDir.x, foreDir.y * 0.4f, std::max(0.25f, foreDir.z)}.Normalized();
+        Vec3 ref = (std::abs(wY.z) > 0.90f) ? Vec3{0.0f, 1.0f, 0.0f} : Vec3{0.0f, 0.0f, 1.0f};
+        wX = wY.Cross(ref).Normalized();
+        wZ = wX.Cross(wY).Normalized();
+        origin = handP + wY * 0.07f;
+    }
+
+    Mat4 M = Mat4::Identity();
+    M.m[0] = wX.x; M.m[1] = wX.y; M.m[2] = wX.z;
+    M.m[4] = wY.x; M.m[5] = wY.y; M.m[6] = wY.z;
+    M.m[8] = wZ.x; M.m[9] = wZ.y; M.m[10] = wZ.z;
+    M.m[12] = origin.x; M.m[13] = origin.y; M.m[14] = origin.z;
+    return M;
+}
+
 } // namespace hu

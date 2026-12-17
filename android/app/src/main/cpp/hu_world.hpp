@@ -285,6 +285,29 @@ public:
         return pos;
     }
 
+    // Raycast against building AABBs & ground plane so bullets stop at solid walls
+    float RaycastColliders(Vec3 origin, Vec3 dir, float maxDist) const {
+        float best = maxDist;
+        if (dir.y < -0.01f && origin.y > 0.0f) {
+            float tg = -origin.y / dir.y;
+            if (tg > 0.0f && tg < best) best = tg;
+        }
+        float invX = (std::abs(dir.x) > 1e-6f) ? (1.0f / dir.x) : 1e6f;
+        float invY = (std::abs(dir.y) > 1e-6f) ? (1.0f / dir.y) : 1e6f;
+        float invZ = (std::abs(dir.z) > 1e-6f) ? (1.0f / dir.z) : 1e6f;
+        for (const WorldPlacement* c : colliders) {
+            float tx1 = (c->colMin.x - origin.x) * invX, tx2 = (c->colMax.x - origin.x) * invX;
+            float ty1 = (c->colMin.y - origin.y) * invY, ty2 = (c->colMax.y - origin.y) * invY;
+            float tz1 = (c->colMin.z - origin.z) * invZ, tz2 = (c->colMax.z - origin.z) * invZ;
+            float tmin = std::max({std::min(tx1, tx2), std::min(ty1, ty2), std::min(tz1, tz2)});
+            float tmax = std::min({std::max(tx1, tx2), std::max(ty1, ty2), std::max(tz1, tz2)});
+            if (tmax >= std::max(0.0f, tmin) && tmin < best) {
+                best = std::max(0.0f, tmin);
+            }
+        }
+        return best;
+    }
+
     // Key landmark world positions (aligned to San Veyra road avenues: -140, -80, -20, +40, +100!)
     Vec3 HideoutPos() const { return {-80.0f, 0.0f, 80.0f}; }
     Vec3 PoliceHQPos() const { return {40.0f, 0.0f, 0.0f}; }

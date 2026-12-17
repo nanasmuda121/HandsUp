@@ -29,17 +29,22 @@ struct WeaponSpec {
     int maxAmmo;
     bool isMelee;
     const char* soundId;
+    float spread;
+    int pellets;
+    float recoil;
+    float knockback;
+    float gripZ;
 };
 
 inline const WeaponSpec kWeapons[int(WeaponId::COUNT)] = {
-    {WeaponId::FISTS,    "Fists",          "",            24.0f, 2.2f,  0.42f, 0,   true,  "punch"},
-    {WeaponId::KNIFE,    "Street Blade",   "wpn_knife",   45.0f, 2.5f,  0.38f, 0,   true,  "punch"},
-    {WeaponId::PISTOL,   "9mm Pistol",     "wpn_pistol",  34.0f, 45.0f, 0.28f, 120, false, "pistol"},
-    {WeaponId::REVOLVER, ".357 Revolver",  "wpn_revolver",58.0f, 52.0f, 0.55f, 60,  false, "revolver"},
-    {WeaponId::UZI,      "MAC-10 Uzi",     "wpn_uzi",     22.0f, 38.0f, 0.11f, 240, false, "smg"},
-    {WeaponId::SMG,      "Tactical MP5",   "wpn_smg",     26.0f, 48.0f, 0.10f, 240, false, "smg"},
-    {WeaponId::SHOTGUN,  "Pump Shotgun",   "wpn_shotgun", 88.0f, 22.0f, 0.78f, 48,  false, "shotgun"},
-    {WeaponId::CARBINE,  "Assault Carbine","wpn_carbine", 36.0f, 65.0f, 0.13f, 210, false, "carbine"},
+    {WeaponId::FISTS,    "Fists",           "",            24.0f, 2.2f,  0.40f, 0,   true,  "punch",    0.00f, 1, 0.000f, 0.45f, 0.00f},
+    {WeaponId::KNIFE,    "Street Blade",    "wpn_knife",   48.0f, 2.6f,  0.36f, 0,   true,  "punch",    0.00f, 1, 0.000f, 0.55f, 0.00f},
+    {WeaponId::PISTOL,   "9mm Pistol",      "wpn_pistol",  34.0f, 45.0f, 0.28f, 120, false, "pistol",   0.016f,1, 0.018f, 0.35f, 0.14f},
+    {WeaponId::REVOLVER, ".357 Revolver",   "wpn_revolver",62.0f, 52.0f, 0.52f, 60,  false, "revolver", 0.008f,1, 0.036f, 0.78f, 0.16f},
+    {WeaponId::UZI,      "MAC-10 Uzi",      "wpn_uzi",     22.0f, 38.0f, 0.10f, 240, false, "smg",      0.048f,1, 0.013f, 0.20f,-0.02f},
+    {WeaponId::SMG,      "Tactical MP5",    "wpn_smg",     26.0f, 48.0f, 0.095f,240, false, "smg",      0.028f,1, 0.012f, 0.25f, 0.05f},
+    {WeaponId::SHOTGUN,  "Pump Shotgun",    "wpn_shotgun", 19.0f, 22.0f, 0.76f, 48,  false, "shotgun",  0.095f,6, 0.058f, 1.35f, 0.28f},
+    {WeaponId::CARBINE,  "Assault Carbine", "wpn_carbine", 36.0f, 65.0f, 0.12f, 210, false, "carbine",  0.022f,1, 0.016f, 0.38f, 0.26f},
 };
 
 enum class EndingId : int {

@@ -205,19 +205,23 @@ int main() {
                 story.arrestPromptActive = (mode == 0);
                 ui.ComputeControlsLayout(story, &testPl);
                 TouchButtonRect btns[] = {
-                    ui.btnFire, ui.btnJump, ui.btnSprint, ui.btnEnterCar,
+                    ui.btnFire, ui.btnAim, ui.btnJump, ui.btnSprint, ui.btnEnterCar,
                     ui.btnWeapon, ui.btnPhone, ui.btnPause, ui.btnHandsUp
                 };
-                assert(ui.btnFire.Width() >= 84.0f * ui.dp && ui.btnFire.Height() >= 80.0f * ui.dp);
-                assert(ui.btnEnterCar.Width() >= 84.0f * ui.dp && ui.btnEnterCar.Height() >= 46.0f * ui.dp);
+                if (mode == 0) {
+                    assert(ui.btnFire.Width() >= 76.0f * ui.dp && ui.btnFire.Height() >= 76.0f * ui.dp);
+                    assert(ui.btnAim.Width() >= 54.0f * ui.dp && ui.btnAim.Height() >= 54.0f * ui.dp);
+                } else {
+                    assert(ui.btnFire.Width() >= 52.0f * ui.dp && ui.btnFire.Height() >= 82.0f * ui.dp);
+                }
+                assert(ui.btnEnterCar.Width() >= 50.0f * ui.dp && ui.btnEnterCar.Height() >= 50.0f * ui.dp);
                 assert(ui.btnPhone.Height() >= 34.0f * ui.dp && ui.btnPause.Height() >= 34.0f * ui.dp);
-                for (int i = 0; i < 8; ++i) {
+                for (int i = 0; i < 9; ++i) {
                     assert(inBounds(btns[i], sp.w, sp.h));
-                    for (int j = i + 1; j < 8; ++j) {
+                    for (int j = i + 1; j < 9; ++j) {
                         assert(!overlaps(btns[i], btns[j]));
                     }
                     if (btns[i].Valid()) {
-                        // Must not overlap joystick circle
                         assert(btns[i].x0 >= ui.padDefaultCenter.x + ui.padRadius * 0.5f ||
                                btns[i].y1 <= ui.padDefaultCenter.y - ui.padRadius);
                     }
@@ -233,7 +237,49 @@ int main() {
             Vec3 rFast{p.x * cy + p.z * sy, p.y, -p.x * sy + p.z * cy};
             assert((rMat - rFast).Len() < 1e-5f);
         }
-        std::printf("[PASS] Multi-DPI Mobile Controls (0 overlaps, ergonomic dp sizes) & Batch Transform verified\n");
+        // 7. Verify Left/Right Analog Stick moves toward TRUE Screen Right & Forward across camera yaws!
+        for (float cyaw : {0.0f, 0.7f, 1.57f, -2.1f}) {
+            Vec3 plP{10.0f, 0.0f, 20.0f};
+            Vec3 target = plP + Vec3{0, 1.7f, 0};
+            Vec3 camP = target - Vec3{std::sin(cyaw) * 0.9f, -0.3f, std::cos(cyaw) * 0.9f} * 4.2f;
+            Mat4 vp = Mat4::Perspective(Rad(56.0f), 16.0f / 9.0f, 0.25f, 300.0f) * Mat4::LookAt(camP, target, {0, 1, 0});
+            Vec3 right{-std::cos(cyaw), 0.0f, std::sin(cyaw)}; // moveAxis.x = +1 (right)
+            Vec3 stepR = target + right * 1.5f;
+            float clipX = vp.m[0]*stepR.x + vp.m[4]*stepR.y + vp.m[8]*stepR.z + vp.m[12];
+            float clipW = vp.m[3]*stepR.x + vp.m[7]*stepR.y + vp.m[11]*stepR.z + vp.m[15];
+            assert(clipW > 0.5f && (clipX / clipW) > 0.1f); // Must project to RIGHT side of screen!
+        }
+
+        // 8. Verify Gun Holding Orientation (muzzle forward, sight upright, grip in fist) across Pablo & Swat!
+        for (const char* cid : {"pablo", "swat"}) {
+            const CharModel* cm = charBank.GetChar(cid);
+            assert(cm);
+            CharSkeletonEval ev;
+            Vec3 hips{}; Quat d[kBoneCount];
+            charBank.GetClip("pistol_idle")->Sample(0.0f, hips, d);
+            ev.Evaluate(*cm, hips, d);
+            for (WeaponId wid : {WeaponId::PISTOL, WeaponId::REVOLVER, WeaponId::SHOTGUN, WeaponId::CARBINE}) {
+                const WeaponSpec& ws = kWeapons[int(wid)];
+                Mat4 wm = BuildWeaponAttachmentMatrix(ev, ws, true, 0.0f);
+                Vec3 gripW = wm.TransformPoint({0.0f, -0.02f, ws.gripZ});
+                Vec3 muzzleW = wm.TransformPoint({0.0f, 0.0f, -0.25f});
+                Vec3 topW = wm.TransformPoint({0.0f, 0.10f, 0.0f});
+                Vec3 botW = wm.TransformPoint({0.0f, -0.08f, 0.0f});
+                assert((gripW - ev.worldPos[B_HAND_R]).Len() < 0.08f);
+                assert(muzzleW.z > gripW.z + 0.18f); // Barrel points FORWARD (+Z), NOT backward!
+                assert(topW.y > botW.y + 0.14f);     // Top sight points UP (+Y), NOT upside down!
+            }
+        }
+
+        // 9. Verify Bullet Wall Raycast blocks shots against solid buildings
+        {
+            Vec3 org = world.PoliceHQPos() + Vec3{0.0f, 1.4f, 0.0f};
+            Vec3 toBldg = (world.PoliceHQCenter() + Vec3{0.0f, 1.4f, 0.0f} - org);
+            float distC = toBldg.Len();
+            float hitT = world.RaycastColliders(org, toBldg.Normalized(), distC + 10.0f);
+            assert(hitT > 1.0f && hitT < distC); // Must stop at building outer wall!
+        }
+        std::printf("[PASS] GTA SA UI (0 overlaps), Analog Screen-Right, Weapon Forward/Up Hold & Wall Raycast verified\n");
     }
 
     std::printf("=== ALL TESTS PASSED ===\n");

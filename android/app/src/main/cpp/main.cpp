@@ -475,10 +475,17 @@ public:
             Actor* pl = entities.Player();
             bool inCar = (pl && pl->vehicleIdx >= 0);
 
-            if (ui.btnFire.Hit(px, py, pad * 1.4f)) {
+            if (ui.btnFire.Hit(px, py, pad * 1.35f)) {
                 touch.fireHeld = true;
                 touch.firePtr = ptrId;
                 touch.fireLast = {px, py};
+                Vibrate(10);
+                return;
+            }
+            if (ui.btnAim.Hit(px, py, pad * 1.25f)) {
+                touch.aimHeld = true;
+                touch.aimPtr = ptrId;
+                touch.aimLast = {px, py};
                 Vibrate(10);
                 return;
             }
@@ -539,6 +546,10 @@ public:
                         touch.lookDelta.y += (my - touch.fireLast.y);
                     }
                     touch.fireLast = {mx, my};
+                } else if (touch.aimHeld && pid == touch.aimPtr) {
+                    touch.lookDelta.x += (mx - touch.aimLast.x);
+                    touch.lookDelta.y += (my - touch.aimLast.y);
+                    touch.aimLast = {mx, my};
                 }
             }
         } else if (masked == AMOTION_EVENT_ACTION_UP || masked == AMOTION_EVENT_ACTION_POINTER_UP || masked == AMOTION_EVENT_ACTION_CANCEL) {
@@ -546,6 +557,7 @@ public:
                 touch.moveActive = false; touch.movePtr = -1; touch.moveAxis = {0, 0};
                 touch.lookActive = false; touch.lookPtr = -1;
                 touch.fireHeld = false; touch.firePtr = -1;
+                touch.aimHeld = false; touch.aimPtr = -1;
                 touch.brakeHeld = false; touch.brakePtr = -1;
             } else {
                 if (touch.moveActive && ptrId == touch.movePtr) {
@@ -556,6 +568,9 @@ public:
                 }
                 if (touch.fireHeld && ptrId == touch.firePtr) {
                     touch.fireHeld = false; touch.firePtr = -1;
+                }
+                if (touch.aimHeld && ptrId == touch.aimPtr) {
+                    touch.aimHeld = false; touch.aimPtr = -1;
                 }
                 if (touch.brakeHeld && ptrId == touch.brakePtr) {
                     touch.brakeHeld = false; touch.brakePtr = -1;
@@ -754,8 +769,8 @@ public:
                 pl->pos = world.ResolveCollision(v.pos + Vec3{-std::cos(v.yaw) * 2.1f, 0, std::sin(v.yaw) * 2.1f}, 0.55f);
                 pl->vehicleIdx = -1;
                 pl->SetClip("idle");
-                touch.fireHeld = false; touch.brakeHeld = false;
-                touch.firePtr = -1; touch.brakePtr = -1;
+                touch.fireHeld = false; touch.brakeHeld = false; touch.aimHeld = false;
+                touch.firePtr = -1; touch.brakePtr = -1; touch.aimPtr = -1;
                 audio.Play("door_slam", 0.8f);
             } else {
                 int best = -1; float bestD = 4.6f;
@@ -768,6 +783,8 @@ public:
                     v.driverActorIdx = 0;
                     pl->vehicleIdx = best;
                     pl->SetClip("drive");
+                    touch.fireHeld = false; touch.brakeHeld = false; touch.aimHeld = false;
+                    touch.firePtr = -1; touch.brakePtr = -1; touch.aimPtr = -1;
                     audio.Play("door_slam", 0.8f);
                     if (v.isPolice) {
                         v.sirenOn = true;
@@ -834,28 +851,32 @@ public:
                 if ((v.pos - pl->pos).LenSq() < 4.6f * 4.6f) { ui.nearCarPrompt = true; break; }
             }
             Vec3 aimFwd = (camTarget - camPos).Normalized();
-            ui.aimTargetLocked = (FindBestAimTarget(*pl, camPos, aimFwd) >= 0);
+            int lockIdx = FindBestAimTarget(*pl, camPos, aimFwd);
+            ui.aimTargetLocked = (lockIdx >= 0);
 
-            // On-foot movement
+            const WeaponSpec& ws = kWeapons[int(pl->weapon)];
+            bool isAiming = (touch.aimHeld || touch.fireHeld) && !pl->surrendering;
+
+            // On-foot movement (fwd x up = (-cos, 0, +sin) so analog right moves to screen RIGHT!)
             Vec3 fwd{std::sin(camYaw), 0.0f, std::cos(camYaw)};
-            Vec3 right{std::cos(camYaw), 0.0f, -std::sin(camYaw)};
+            Vec3 right{-std::cos(camYaw), 0.0f, std::sin(camYaw)};
             Vec3 moveDir = fwd * (-touch.moveAxis.y) + right * touch.moveAxis.x;
             float mag = moveDir.Len();
             if (mag > 0.12f) {
                 pl->surrendering = false;
                 moveDir = moveDir * (1.0f / mag);
-                float spd = touch.sprintHeld ? 6.8f : 3.6f;
+                float spd = isAiming ? 3.2f : (touch.sprintHeld ? 6.8f : 3.8f);
                 pl->pos = world.ResolveCollision(pl->pos + moveDir * spd * dt, 0.52f);
-                if (!touch.fireHeld) {
+                if (!isAiming) {
                     float targetYaw = std::atan2(moveDir.x, moveDir.z);
                     float diff = std::atan2(std::sin(targetYaw - pl->yaw), std::cos(targetYaw - pl->yaw));
                     pl->yaw += diff * ClampF(dt * 12.0f, 0.0f, 1.0f);
                 }
-                pl->SetClip(touch.sprintHeld ? "run" : "walk");
+                pl->SetClip((touch.sprintHeld && !isAiming) ? "run" : "walk");
                 if (int(globalTime * 4.5f) != int((globalTime - dt) * 4.5f)) audio.Play("footstep", 0.28f);
             } else if (!pl->surrendering) {
-                const WeaponSpec& ws = kWeapons[int(pl->weapon)];
-                pl->SetClip(ws.isMelee ? "idle" : "pistol_idle");
+                // GTA SA style: relaxed idle until Aiming or Firing!
+                pl->SetClip((isAiming && !ws.isMelee) ? "pistol_idle" : "idle");
             }
             if (touch.jumpPressed) {
                 touch.jumpPressed = false;
@@ -863,18 +884,17 @@ public:
             }
             audio.SetContinuous(0.0f, 1.0f, story.wantedStars >= 2 ? 0.45f : 0.0f, 0.42f);
 
-            // Firing / Melee (smoothly faces camera aim / locked target!)
+            // GTA SA Aim-First Rotation & Weapon Firing
             if (pl->fireCooldown > 0.0f) pl->fireCooldown -= dt;
-            if (touch.fireHeld) {
+            if (isAiming) {
                 float wantYaw = camYaw;
-                int tgtIdx = FindBestAimTarget(*pl, camPos, aimFwd);
-                if (tgtIdx >= 0) {
-                    Vec3 dT = entities.actors[tgtIdx].pos - pl->pos;
+                if (lockIdx >= 0) {
+                    Vec3 dT = entities.actors[lockIdx].pos - pl->pos;
                     wantYaw = std::atan2(dT.x, dT.z);
                 }
                 float ydiff = std::atan2(std::sin(wantYaw - pl->yaw), std::cos(wantYaw - pl->yaw));
-                pl->yaw += ydiff * ClampF(dt * 18.0f, 0.0f, 1.0f);
-                if (pl->fireCooldown <= 0.0f) {
+                pl->yaw += ydiff * ClampF(dt * 20.0f, 0.0f, 1.0f);
+                if (touch.fireHeld && pl->fireCooldown <= 0.0f) {
                     FireActorWeapon(*pl, true);
                 }
             }
@@ -913,14 +933,16 @@ public:
             ui.ShowToast("MISI SELESAI! Buka HP untuk lanjut Chapter!");
         }
 
-        // Camera smooth follow
-        float distBack = (pl->vehicleIdx >= 0) ? 7.4f : 4.2f;
-        float heightUp = (pl->vehicleIdx >= 0) ? 2.6f : 1.75f;
-        Vec3 wantTarget = pl->pos + Vec3{0, heightUp, 0};
+        // GTA SA Smooth Camera + Over-the-Right-Shoulder Aim Zoom
+        float distBack = (pl->vehicleIdx >= 0) ? 7.4f : (touch.aimHeld ? 2.55f : 4.2f);
+        float heightUp = (pl->vehicleIdx >= 0) ? 2.55f : (touch.aimHeld ? 1.56f : 1.72f);
+        Vec3 camRight{-std::cos(camYaw), 0.0f, std::sin(camYaw)};
+        float shOff = (pl->vehicleIdx >= 0) ? 0.0f : (touch.aimHeld ? 0.48f : 0.14f);
+        Vec3 wantTarget = pl->pos + Vec3{0, heightUp, 0} + camRight * shOff;
         Vec3 wantCam = wantTarget - Vec3{std::sin(camYaw) * std::cos(camPitch), -std::sin(camPitch), std::cos(camYaw) * std::cos(camPitch)} * distBack;
         wantCam.y = std::max(0.65f, wantCam.y);
-        camTarget = Vec3::Lerp(camTarget, wantTarget, ClampF(dt * 12.0f, 0.0f, 1.0f));
-        camPos = Vec3::Lerp(camPos, wantCam, ClampF(dt * 10.0f, 0.0f, 1.0f));
+        camTarget = Vec3::Lerp(camTarget, wantTarget, ClampF(dt * 13.0f, 0.0f, 1.0f));
+        camPos = Vec3::Lerp(camPos, wantCam, ClampF(dt * 11.0f, 0.0f, 1.0f));
     }
 
     bool IsPlayerHiddenFromCops() const {
@@ -959,75 +981,107 @@ public:
         }
 
         Vec3 dir{std::sin(shooter.yaw), 0.0f, std::cos(shooter.yaw)};
-        Vec3 muzzle = shooter.pos + Vec3{0, 1.38f, 0} + dir * 0.45f;
+        Vec3 charR{std::cos(shooter.yaw), 0.0f, -std::sin(shooter.yaw)}; // slight hand offset from chest centerline
+        Vec3 muzzle = shooter.pos + Vec3{0, 1.42f, 0} + charR * (-0.10f) + dir * 0.56f;
         if (isPlayer) {
             Vec3 camFwd = (camTarget - camPos).Normalized();
             int tgtIdx = FindBestAimTarget(shooter, camPos, camFwd);
             if (tgtIdx >= 0) {
                 Vec3 aimP = entities.actors[tgtIdx].pos + Vec3{0, 1.08f, 0};
-                dir = (aimP - muzzle).Normalized();
-                shooter.yaw = std::atan2(dir.x, dir.z);
-            } else {
-                shooter.yaw = camYaw;
-                dir = Vec3{std::sin(camYaw), ClampF(camFwd.y, -0.35f, 0.35f), std::cos(camYaw)}.Normalized();
-            }
-        }
-        Vec3 endPt = muzzle + dir * ws.range;
-
-        float bestT = ws.range;
-        int hitIdx = -1;
-        for (size_t i = 0; i < entities.actors.size(); ++i) {
-            Actor& trg = entities.actors[i];
-            if (!trg.alive || trg.id == shooter.id) continue;
-            if (isPlayer && (trg.role == ActorRole::ALLY_TATANG || trg.role == ActorRole::ALLY_GANG)) continue;
-            if (!isPlayer && trg.role != ActorRole::PLAYER && trg.role != ActorRole::ALLY_TATANG && trg.role != ActorRole::ALLY_GANG) continue;
-            Vec3 toT = (trg.pos + Vec3{0, 1.05f, 0}) - muzzle;
-            float proj = toT.Dot(dir);
-            if (proj < 0.0f || proj > bestT) continue;
-            Vec3 perp = toT - dir * proj;
-            if (perp.LenSq() < 0.55f * 0.55f) {
-                bestT = proj;
-                hitIdx = int(i);
-            }
-        }
-
-        if (hitIdx >= 0) {
-            endPt = muzzle + dir * bestT;
-            Actor& trg = entities.actors[hitIdx];
-            float dmg = ws.damage;
-            if (trg.armor > 0.0f) {
-                float abs = std::min(trg.armor, dmg * 0.65f);
-                trg.armor -= abs;
-                dmg -= abs;
-            }
-            trg.hp -= dmg;
-            trg.hitFlash = 0.2f;
-            if (isPlayer && (trg.role == ActorRole::POLICE_PATROL || trg.role == ActorRole::POLICE_TACTICAL ||
-                             trg.role == ActorRole::SWAT || trg.role == ActorRole::DETECTIVE_MORRISON)) {
-                trg.hostile = true;
-                story.AddCrimeHeat(2, 9.0f, "OFFICER DOWN! Priority pursuit authorized!");
-            } else if (isPlayer && trg.role == ActorRole::RIVAL_GANG) {
-                trg.hostile = true;
-            } else if (isPlayer && trg.role == ActorRole::CIVILIAN) {
-                story.AddCrimeHeat(1, 5.0f, "DISPATCH: Assault reported by witnesses.");
-            }
-            if (trg.hp <= 0.0f) {
-                trg.alive = false;
-                trg.deadTimer = 0.0f;
-                trg.TriggerAction("death", 2.4f);
-                if (isPlayer) {
-                    if (trg.isMissionTarget || trg.role == ActorRole::RIVAL_GANG) story.missionKills++;
-                    story.cash += 65;
-                    story.respect += 3;
-                    entities.pickups.push_back({trg.pos + Vec3{0, 0.35f, 0}, "prop_medkit", 85, 20.0f, WeaponId::FISTS, 0, 0.0f, true});
-                } else if (trg.role == ActorRole::PLAYER) {
-                    HandlePlayerWasted();
+                Vec3 toT = (aimP - muzzle).Normalized();
+                // Verify target is actually visible (not behind a solid wall)
+                float dToT = (aimP - muzzle).Len();
+                if (world.RaycastColliders(muzzle, toT, dToT) >= dToT - 0.6f) {
+                    dir = toT;
+                    shooter.yaw = std::atan2(dir.x, dir.z);
+                } else {
+                    shooter.yaw = camYaw;
+                    dir = Vec3{std::sin(camYaw), ClampF(camFwd.y, -0.45f, 0.45f), std::cos(camYaw)}.Normalized();
                 }
             } else {
-                trg.TriggerAction("hit_chest", 0.32f);
+                shooter.yaw = camYaw;
+                dir = Vec3{std::sin(camYaw), ClampF(camFwd.y, -0.45f, 0.45f), std::cos(camYaw)}.Normalized();
+            }
+            // GTA SA recoil kick + melee forward step impulse
+            if (ws.isMelee) {
+                shooter.pos = world.ResolveCollision(shooter.pos + Vec3{std::sin(shooter.yaw), 0, std::cos(shooter.yaw)} * 0.28f, 0.52f);
+            } else {
+                camPitch = ClampF(camPitch - ws.recoil, -0.22f, 0.78f);
             }
         }
-        if (!ws.isMelee) entities.AddTrace(muzzle, endPt, isPlayer ? Vec4{1.0f, 0.85f, 0.32f, 1.0f} : Vec4{1.0f, 0.35f, 0.25f, 1.0f});
+
+        // Fire 1..6 pellets (shotgun fires true spread cone; walls block bullets!)
+        int nPellets = std::max(1, ws.pellets);
+        Vec3 shotRight = dir.Cross({0, 1, 0}).Normalized();
+        Vec3 shotUp = shotRight.Cross(dir).Normalized();
+        for (int pel = 0; pel < nPellets; ++pel) {
+            float hashA = std::fmod(globalTime * 137.5f + float(pel * 73 + shooter.id * 19), 6.28318f);
+            float spreadScale = ws.spread * (isPlayer && !touch.aimHeld ? 1.45f : 1.0f);
+            Vec3 pDir = (dir + shotRight * (std::cos(hashA) * spreadScale * (0.4f + 0.6f * ((pel & 1) ? 1.0f : 0.5f)))
+                             + shotUp * (std::sin(hashA) * spreadScale * 0.6f)).Normalized();
+            float wallT = world.RaycastColliders(muzzle, pDir, ws.range);
+            float bestT = wallT;
+            int hitIdx = -1;
+            for (size_t i = 0; i < entities.actors.size(); ++i) {
+                Actor& trg = entities.actors[i];
+                if (!trg.alive || trg.id == shooter.id) continue;
+                if (isPlayer && (trg.role == ActorRole::ALLY_TATANG || trg.role == ActorRole::ALLY_GANG)) continue;
+                if (!isPlayer && trg.role != ActorRole::PLAYER && trg.role != ActorRole::ALLY_TATANG && trg.role != ActorRole::ALLY_GANG) continue;
+                Vec3 toT = (trg.pos + Vec3{0, 1.05f, 0}) - muzzle;
+                float proj = toT.Dot(pDir);
+                if (proj < 0.0f || proj > bestT) continue;
+                Vec3 perp = toT - pDir * proj;
+                if (perp.LenSq() < 0.52f * 0.52f) {
+                    bestT = proj;
+                    hitIdx = int(i);
+                }
+            }
+
+            Vec3 endPt = muzzle + pDir * bestT;
+            if (hitIdx >= 0) {
+                Actor& trg = entities.actors[hitIdx];
+                float dmg = ws.damage;
+                if (trg.armor > 0.0f) {
+                    float abs = std::min(trg.armor, dmg * 0.65f);
+                    trg.armor -= abs;
+                    dmg -= abs;
+                }
+                trg.hp -= dmg;
+                trg.hitFlash = 0.2f;
+                // Physical GTA-style knockback + hit stagger interrupting enemy return fire
+                Vec3 pushXZ{pDir.x, 0.0f, pDir.z};
+                if (pushXZ.LenSq() > 1e-4f) {
+                    trg.pos = world.ResolveCollision(trg.pos + pushXZ.Normalized() * ws.knockback, 0.5f);
+                }
+                trg.stunTimer = std::max(trg.stunTimer, ws.isMelee ? 0.36f : 0.24f);
+
+                if (isPlayer && (trg.role == ActorRole::POLICE_PATROL || trg.role == ActorRole::POLICE_TACTICAL ||
+                                 trg.role == ActorRole::SWAT || trg.role == ActorRole::DETECTIVE_MORRISON)) {
+                    trg.hostile = true;
+                    story.AddCrimeHeat(2, 9.0f, "OFFICER DOWN! Priority pursuit authorized!");
+                } else if (isPlayer && trg.role == ActorRole::RIVAL_GANG) {
+                    trg.hostile = true;
+                } else if (isPlayer && trg.role == ActorRole::CIVILIAN) {
+                    story.AddCrimeHeat(1, 5.0f, "DISPATCH: Assault reported by witnesses.");
+                }
+                if (trg.hp <= 0.0f) {
+                    trg.alive = false;
+                    trg.deadTimer = 0.0f;
+                    trg.TriggerAction("death", 2.4f);
+                    if (isPlayer) {
+                        if (trg.isMissionTarget || trg.role == ActorRole::RIVAL_GANG) story.missionKills++;
+                        story.cash += 65;
+                        story.respect += 3;
+                        entities.pickups.push_back({trg.pos + Vec3{0, 0.35f, 0}, "prop_medkit", 85, 20.0f, WeaponId::FISTS, 0, 0.0f, true});
+                    } else if (trg.role == ActorRole::PLAYER) {
+                        HandlePlayerWasted();
+                    }
+                } else {
+                    trg.TriggerAction("hit_chest", 0.30f);
+                }
+            }
+            if (!ws.isMelee) entities.AddTrace(muzzle, endPt, isPlayer ? Vec4{1.0f, 0.85f, 0.32f, 1.0f} : Vec4{1.0f, 0.35f, 0.25f, 1.0f});
+        }
     }
 
     void HandlePlayerBusted() {
@@ -1096,6 +1150,7 @@ public:
             }
             if (a.fireCooldown > 0.0f) a.fireCooldown -= dt;
             if (a.hitFlash > 0.0f) a.hitFlash -= dt;
+            if (a.stunTimer > 0.0f) { a.stunTimer -= dt; continue; }
 
             Vec3 toPl = pl->pos - a.pos;
             float distPl = toPl.Len();
@@ -1151,7 +1206,11 @@ public:
                     } else {
                         a.SetClip(isCop && story.wantedStars <= 1 ? "police_arrest" : "pistol_idle");
                         if (a.fireCooldown <= 0.0f && (!isCop || story.wantedStars >= 1)) {
-                            FireActorWeapon(a, false);
+                            Vec3 muzzle = a.pos + Vec3{0, 1.38f, 0};
+                            Vec3 aimPl = (pl->pos + Vec3{0, 1.1f, 0} - muzzle).Normalized();
+                            if (world.RaycastColliders(muzzle, aimPl, distPl) >= distPl - 0.6f) {
+                                FireActorWeapon(a, false);
+                            }
                             a.fireCooldown = 1.15f;
                         }
                     }
@@ -1593,10 +1652,13 @@ public:
             }
 
             if (a.alive && a.vehicleIdx < 0 && distSq < 38.0f * 38.0f) {
-                const char* wModel = kWeapons[int(a.weapon)].modelId;
-                if (wModel && wModel[0]) {
-                    Mat4 handW = M * Mat4::Translate(skelEval.worldPos[B_HAND_R]) * Mat4::FromQuat(skelEval.worldDelta[B_HAND_R]);
-                    attachments.push_back({handW, wModel, AccessoryKind::NONE});
+                const WeaponSpec& wSpec = kWeapons[int(a.weapon)];
+                if (wSpec.modelId && wSpec.modelId[0]) {
+                    bool isAiming = (a.curClip == "pistol_idle" || a.curClip == "pistol_shoot" ||
+                                     a.lockedClip == "pistol_shoot" || (i == 0 && (touch.aimHeld || touch.fireHeld)));
+                    float aPitch = (i == 0 && isAiming) ? ClampF(-camPitch, -0.42f, 0.42f) : 0.0f;
+                    Mat4 handW = M * BuildWeaponAttachmentMatrix(skelEval, wSpec, isAiming, aPitch);
+                    attachments.push_back({handW, wSpec.modelId, AccessoryKind::NONE});
                 }
                 if (a.acc != AccessoryKind::NONE) {
                     int bone = (a.acc == AccessoryKind::DETECTIVE_BADGE) ? B_UPPER_CHEST : B_HEAD;
@@ -1619,7 +1681,7 @@ public:
             for (const auto& att : attachments) {
                 if (!att.modelId.empty() && att.modelId != "_chain") {
                     if (const WorldModel* wm = worldBank.Get(att.modelId)) {
-                        drawStaticModel(*wm, att.worldM * Mat4::Translate({0, 0.02f, 0.14f}), false);
+                        drawStaticModel(*wm, att.worldM, false);
                     }
                 } else {
                     shaders.worldPbr.SetM4("u_model", att.worldM);
@@ -1690,6 +1752,30 @@ public:
         shaders.ui.SetV2("u_screen", float(winW), float(winH));
 
         ui.Begin(float(winW), float(winH), displayDensity, ui.safeL, ui.safeT, ui.safeR, ui.safeB);
+        ui.hasLockRing = false;
+        if (!ui.inMainMenu && (touch.aimHeld || touch.fireHeld)) {
+            if (const Actor* pl = entities.Player()) {
+                if (pl->vehicleIdx < 0) {
+                    int lockIdx = FindBestAimTarget(*pl, camPos, camFwd);
+                    if (lockIdx >= 0) {
+                        const Actor& tgt = entities.actors[lockIdx];
+                        Vec3 wp = tgt.pos + Vec3{0, 1.15f, 0};
+                        float clipX = vp.m[0]*wp.x + vp.m[4]*wp.y + vp.m[8]*wp.z  + vp.m[12];
+                        float clipY = vp.m[1]*wp.x + vp.m[5]*wp.y + vp.m[9]*wp.z  + vp.m[13];
+                        float clipW = vp.m[3]*wp.x + vp.m[7]*wp.y + vp.m[11]*wp.z + vp.m[15];
+                        if (clipW > 0.25f) {
+                            float distT = (wp - camPos).Len();
+                            if (world.RaycastColliders(camPos, (wp - camPos).Normalized(), distT) >= distT - 0.6f) {
+                                ui.hasLockRing = true;
+                                ui.lockScreenPos = {(clipX / clipW * 0.5f + 0.5f) * winW, (0.5f - clipY / clipW * 0.5f) * winH};
+                                ui.lockHpRatio = ClampF(tgt.hp / std::max(1.0f, tgt.maxHp), 0.0f, 1.0f);
+                                ui.lockRingRad = ClampF((110.0f / std::max(2.5f, clipW)) * ui.dp, 18.0f * ui.dp, 42.0f * ui.dp);
+                            }
+                        }
+                    }
+                }
+            }
+        }
         if (ui.inMainMenu) ui.RenderMainMenu(shaders.ui, globalTime);
         else ui.RenderHUD(shaders.ui, story, entities, world, touch, globalTime);
         glDisable(GL_BLEND);

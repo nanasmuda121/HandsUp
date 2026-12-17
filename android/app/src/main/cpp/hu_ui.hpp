@@ -37,6 +37,8 @@ struct TouchButtonRect {
     }
     float Width() const { return std::max(0.0f, x1 - x0); }
     float Height() const { return std::max(0.0f, y1 - y0); }
+    float Cx() const { return (x0 + x1) * 0.5f; }
+    float Cy() const { return (y0 + y1) * 0.5f; }
 };
 
 struct TouchInputState {
@@ -48,12 +50,14 @@ struct TouchInputState {
     int lookPtr = -1;
     Vec2 lookLast{}, lookDelta{};
 
-    // Multi-touch tracked weapon/gas & brake/jump pointers (enables drag-to-aim while firing!)
+    // Multi-touch tracked weapon/gas, aim/lock-on & brake pointers
     int firePtr = -1;
+    int aimPtr = -1;
     int brakePtr = -1;
-    Vec2 fireLast{};
+    Vec2 fireLast{}, aimLast{};
 
     bool fireHeld = false;
+    bool aimHeld = false;
     bool brakeHeld = false;
     bool sprintHeld = false;
     bool crouchHeld = false;
@@ -74,7 +78,6 @@ public:
     GLuint vao = 0, vbo = 0;
     size_t vboCapBytes = 0;
 
-    // Separate solid and font batches -> entire HUD draws in just 2 GL draw calls!
     std::vector<UIVert> solidVerts;
     std::vector<UIVert> textVerts;
 
@@ -83,28 +86,34 @@ public:
     float dp = 2.0f;
     float safeL = 0, safeT = 0, safeR = 0, safeB = 0;
 
-    // Ergonomic virtual analog metrics (shared between renderer & touch handler!)
-    Vec2 padDefaultCenter{180.0f, 540.0f};
-    float padRadius = 116.0f;
-    float padDragRadius = 104.0f;
+    // Ergonomic GTA SA mobile virtual joystick geometry
+    Vec2 padDefaultCenter{160.0f, 560.0f};
+    float padRadius = 104.0f;
+    float padDragRadius = 92.0f;
 
     bool showPhoneMenu = false;
-    int phoneTab = 0; // 0=Misi/Empire, 1=Properti, 2=Polisi/Suap, 3=Grafik/Kontrol
+    int phoneTab = 0;
     bool showPauseMenu = false;
     bool inMainMenu = true;
-    int graphicsQuality = 0; // 0=Smooth 60FPS (0.68x 3D + 1-tap shadow), 1=High PBR (0.88x + 4-tap PCF)
+    int graphicsQuality = 0; // 0=Smooth 60FPS, 1=High PBR
     int camSensIdx = 1;      // 0=Rendah, 1=Sedang, 2=Cepat
     bool showFps = true;
     float currentFps = 60.0f;
-    float timeOfDay = 17.6f; // 2004 Golden Sunset default
+    float timeOfDay = 17.6f;
     bool nearCarPrompt = false;
     bool aimTargetLocked = false;
+
+    // 3D->2D projected GTA SA target lock-on ring
+    bool hasLockRing = false;
+    Vec2 lockScreenPos{};
+    float lockHpRatio = 1.0f;
+    float lockRingRad = 32.0f;
 
     std::string toastMsg;
     float toastTimer = 0.0f;
 
-    // Interactive HUD rects computed cleanly in dp
-    TouchButtonRect btnFire{}, btnEnterCar{}, btnHandsUp{}, btnJump{}, btnWeapon{}, btnPhone{}, btnSprint{}, btnPause{};
+    // Interactive HUD rects (GTA San Andreas circular pads & weapon box)
+    TouchButtonRect btnFire{}, btnAim{}, btnEnterCar{}, btnHandsUp{}, btnJump{}, btnWeapon{}, btnPhone{}, btnSprint{}, btnPause{};
     TouchButtonRect btnStartNew{}, btnStartFree{};
     TouchButtonRect btnCutsceneNext{}, btnCutsceneSkip{};
     TouchButtonRect btnEndingChoice[4]{};
@@ -116,7 +125,6 @@ public:
         float minDim = std::min(w, h);
         float maxDim = std::max(w, h);
         float d = (density > 0.5f) ? density : (minDim / 390.0f);
-        // Clamp virtual canvas height in landscape to ~340..420dp and width >= 640dp
         float dpMin = minDim / 420.0f;
         float dpMax = std::min(minDim / 335.0f, maxDim / 640.0f);
         if (dpMax < dpMin) dpMax = dpMin;
@@ -157,7 +165,7 @@ public:
 #endif
     }
 
-    void ShowToast(const std::string& m, float dur = 3.0f) {
+    void ShowToast(const std::string& m, float dur = 2.8f) {
         toastMsg = m;
         toastTimer = dur;
     }
@@ -169,45 +177,53 @@ public:
         safeL = sL; safeT = sT; safeR = sR; safeB = sB;
         solidVerts.clear();
         textVerts.clear();
-        padRadius = 56.0f * dp;
-        padDragRadius = 50.0f * dp;
-        padDefaultCenter = {safeL + 84.0f * dp, scrH - safeB - 80.0f * dp};
+        padRadius = 52.0f * dp;
+        padDragRadius = 46.0f * dp;
+        padDefaultCenter = {safeL + 78.0f * dp, scrH - safeB - 74.0f * dp};
     }
 
-    // Pure geometry layout computation (callable without GL for tests & hit sync)
+    // GTA San Andreas Mobile layout (tested zero-overlap across phones/tablets)
     void ComputeControlsLayout(const GameStoryState& story, const Actor* pl) {
         float lx = 14.0f * dp + safeL;
         float ty = 10.0f * dp + safeT;
-        float mSz = 96.0f * dp;
+        float mSz = 84.0f * dp;
 
-        btnPhone = {lx, ty + mSz + 36.0f * dp, lx + 120.0f * dp, ty + mSz + 74.0f * dp};
+        // Compact circular Menu & Phone buttons beside Minimap
+        btnPause = {lx + mSz + 8.0f * dp, ty, lx + mSz + 44.0f * dp, ty + 36.0f * dp};
+        btnPhone = {lx + mSz + 8.0f * dp, ty + 44.0f * dp, lx + mSz + 44.0f * dp, ty + 80.0f * dp};
 
-        float rx = scrW - 196.0f * dp - safeR;
-        btnPause = {rx + 124.0f * dp, ty + 88.0f * dp, rx + 186.0f * dp, ty + 124.0f * dp};
-        btnWeapon = {rx - 4.0f * dp, ty + 88.0f * dp, rx + 118.0f * dp, ty + 124.0f * dp};
+        // Iconic GTA SA Top-Right Weapon Box
+        float rTop = scrW - 14.0f * dp - safeR;
+        btnWeapon = {rTop - 64.0f * dp, ty, rTop, ty + 58.0f * dp};
 
         bool inCar = (pl && pl->vehicleIdx >= 0);
-        float rEdge = scrW - 18.0f * dp - safeR;
-        float bEdge = scrH - 18.0f * dp - safeB;
+        float rEdge = scrW - 16.0f * dp - safeR;
+        float bEdge = scrH - 16.0f * dp - safeB;
 
         if (inCar) {
-            // Driving Pedals Layout (Big Green GAS, Wide Red REM/MUNDUR, Prominent KELUAR)
-            btnFire = {rEdge - 92.0f * dp, bEdge - 86.0f * dp, rEdge, bEdge};
-            btnJump = {rEdge - 186.0f * dp, bEdge - 78.0f * dp, rEdge - 102.0f * dp, bEdge};
-            btnEnterCar = {rEdge - 92.0f * dp, bEdge - 148.0f * dp, rEdge, bEdge - 98.0f * dp};
-            btnSprint = {rEdge - 186.0f * dp, bEdge - 140.0f * dp, rEdge - 102.0f * dp, bEdge - 90.0f * dp};
+            // GTA SA Mobile Driving Pedals: GAS (tall green right), BRAKE/REV (wide red left), EXIT CAR, SIREN/HBK
+            btnFire = {rEdge - 58.0f * dp, bEdge - 88.0f * dp, rEdge - 2.0f * dp, bEdge - 2.0f * dp};
+            btnJump = {rEdge - 126.0f * dp, bEdge - 76.0f * dp, rEdge - 70.0f * dp, bEdge - 2.0f * dp};
+            btnEnterCar = {rEdge - 56.0f * dp, bEdge - 150.0f * dp, rEdge - 4.0f * dp, bEdge - 98.0f * dp};
+            btnSprint = {rEdge - 122.0f * dp, bEdge - 138.0f * dp, rEdge - 74.0f * dp, bEdge - 90.0f * dp};
+            btnAim = {};
         } else {
-            // Ergonomic TPS Thumb Arc (Big TEMBAK, flanked cleanly by LARI, LOMPAT & NAIK MOBIL)
-            btnFire = {rEdge - 88.0f * dp, bEdge - 88.0f * dp, rEdge, bEdge};
-            btnSprint = {rEdge - 166.0f * dp, bEdge - 66.0f * dp, rEdge - 98.0f * dp, bEdge - 6.0f * dp};
-            btnJump = {rEdge - 80.0f * dp, bEdge - 160.0f * dp, rEdge - 6.0f * dp, bEdge - 100.0f * dp};
-            btnEnterCar = {rEdge - 184.0f * dp, bEdge - 134.0f * dp, rEdge - 96.0f * dp, bEdge - 80.0f * dp};
+            // GTA SA Mobile On-Foot Circular Cluster:
+            // Big FIRE (r=39dp), AIM Lock-On (r=28dp), RUN (r=26dp), JUMP (r=26dp), CAR/ENTER (r=26dp)
+            auto circleRect = [&](float cx, float cy, float r) -> TouchButtonRect {
+                return {cx - r, cy - r, cx + r, cy + r};
+            };
+            btnFire = circleRect(rEdge - 42.0f * dp, bEdge - 42.0f * dp, 39.0f * dp);
+            btnSprint = circleRect(rEdge - 118.0f * dp, bEdge - 32.0f * dp, 26.0f * dp);
+            btnAim = circleRect(rEdge - 114.0f * dp, bEdge - 98.0f * dp, 28.0f * dp);
+            btnJump = circleRect(rEdge - 36.0f * dp, bEdge - 122.0f * dp, 26.0f * dp);
+            btnEnterCar = circleRect(rEdge - 180.0f * dp, bEdge - 102.0f * dp, 26.0f * dp);
         }
 
         if (story.arrestPromptActive || (!inCar && story.wantedStars >= 1)) {
-            float hw = 148.0f * dp;
+            float hw = 142.0f * dp;
             float cx = scrW * 0.5f;
-            btnHandsUp = {cx - hw * 0.5f, bEdge - 58.0f * dp, cx + hw * 0.5f, bEdge - 18.0f * dp};
+            btnHandsUp = {cx - hw * 0.5f, bEdge - 44.0f * dp, cx + hw * 0.5f, bEdge - 8.0f * dp};
         } else {
             btnHandsUp = {};
         }
@@ -216,9 +232,9 @@ public:
     void ComputeMainMenuLayout() {
         float lx = 36.0f * dp + safeL;
         float btm = scrH - safeB;
-        float bw = std::min(290.0f * dp, scrW * 0.48f);
-        btnStartNew = {lx, btm - 146.0f * dp, lx + bw, btm - 94.0f * dp};
-        btnStartFree = {lx, btm - 84.0f * dp, lx + bw, btm - 32.0f * dp};
+        float bw = std::min(280.0f * dp, scrW * 0.46f);
+        btnStartNew = {lx, btm - 142.0f * dp, lx + bw, btm - 92.0f * dp};
+        btnStartFree = {lx, btm - 80.0f * dp, lx + bw, btm - 30.0f * dp};
     }
 
     void PushQuad(float x0, float y0, float x1, float y1, Vec4 c, float u0 = 0, float v0 = 0, float u1 = 0, float v1 = 0, bool isText = false) {
@@ -241,7 +257,13 @@ public:
         PushQuad(x1 - t, y0, x1, y1, c);
     }
 
-    void PushCircle(float cx, float cy, float r, Vec4 c, int segs = 24) {
+    void PushTri(Vec2 a, Vec2 b, Vec2 c, Vec4 col) {
+        solidVerts.push_back({a.x, a.y, 0, 0, col.x, col.y, col.z, col.w});
+        solidVerts.push_back({b.x, b.y, 0, 0, col.x, col.y, col.z, col.w});
+        solidVerts.push_back({c.x, c.y, 0, 0, col.x, col.y, col.z, col.w});
+    }
+
+    void PushCircle(float cx, float cy, float r, Vec4 c, int segs = 28) {
         for (int i = 0; i < segs; ++i) {
             float a0 = (float(i) / segs) * kPi * 2.0f;
             float a1 = (float(i + 1) / segs) * kPi * 2.0f;
@@ -266,6 +288,19 @@ public:
                 {cx + c1 * rIn,  cy + s1 * rIn,  0, 0, c.x, c.y, c.z, c.w},
             };
             solidVerts.insert(solidVerts.end(), v, v + 6);
+        }
+    }
+
+    // Crisp 5-point GTA Wanted Star drawn from 5 triangles
+    void PushStar(float cx, float cy, float rOut, float rIn, Vec4 col) {
+        Vec2 pts[10];
+        for (int i = 0; i < 10; ++i) {
+            float ang = -kPi * 0.5f + float(i) * (kPi / 5.0f);
+            float r = (i % 2 == 0) ? rOut : rIn;
+            pts[i] = {cx + std::cos(ang) * r, cy + std::sin(ang) * r};
+        }
+        for (int i = 0; i < 10; ++i) {
+            PushTri({cx, cy}, pts[i], pts[(i + 1) % 10], col);
         }
     }
 
@@ -317,17 +352,17 @@ public:
 
     void DrawText(const std::string& text, float x, float y, float pxH, Vec4 col, bool shadow = true) {
         if (shadow) {
-            float off = std::max(1.2f, pxH * 0.08f);
-            DrawTextRun(text, x + off, y + off, pxH, {0, 0, 0, col.w * 0.85f});
+            float off = std::max(1.4f, pxH * 0.09f);
+            DrawTextRun(text, x + off, y + off, pxH, {0, 0, 0, col.w * 0.90f});
         }
         DrawTextRun(text, x, y, pxH, col);
     }
 
     void DrawButton(const TouchButtonRect& rc, const std::string& label, Vec4 bg, Vec4 border, Vec4 txtCol,
                     float txtDp = 13.0f, bool highlighted = false) {
-        Vec4 fill = highlighted ? Vec4{std::min(1.0f, bg.x + 0.18f), std::min(1.0f, bg.y + 0.18f), std::min(1.0f, bg.z + 0.18f), 0.96f} : bg;
+        Vec4 fill = highlighted ? Vec4{std::min(1.0f, bg.x + 0.16f), std::min(1.0f, bg.y + 0.16f), std::min(1.0f, bg.z + 0.16f), 0.95f} : bg;
         PushQuad(rc.x0, rc.y0, rc.x1, rc.y1, fill);
-        PushOutline(rc.x0, rc.y0, rc.x1, rc.y1, std::max(2.0f, 1.8f * dp), highlighted ? Vec4{1.0f, 0.95f, 0.45f, 1.0f} : border);
+        PushOutline(rc.x0, rc.y0, rc.x1, rc.y1, 1.6f * dp, highlighted ? Vec4{1.0f, 0.92f, 0.42f, 1.0f} : border);
         float pxH = txtDp * dp;
         float tw = TextWidth(label, pxH);
         float maxW = rc.Width() - 8.0f * dp;
@@ -340,22 +375,88 @@ public:
         DrawText(label, tx, ty, pxH, txtCol);
     }
 
+    // GTA SA Sleek Circular Glass Pad + Ring
+    void DrawCirclePad(const TouchButtonRect& rc, Vec4 bg, Vec4 rim, bool active = false, float alphaMul = 1.0f) {
+        float cx = rc.Cx(), cy = rc.Cy(), r = rc.Width() * 0.5f;
+        Vec4 f = active ? Vec4{std::min(1.0f, bg.x + 0.25f), std::min(1.0f, bg.y + 0.12f), std::min(1.0f, bg.z + 0.12f), bg.w * alphaMul}
+                        : Vec4{bg.x, bg.y, bg.z, bg.w * alphaMul};
+        PushCircle(cx, cy, r, f, 30);
+        Vec4 rr = active ? Vec4{1.0f, 0.86f, 0.30f, 0.95f * alphaMul} : Vec4{rim.x, rim.y, rim.z, rim.w * alphaMul};
+        PushRing(cx, cy, r - 1.9f * dp, r, rr, 30);
+    }
+
+    // Crisp vector icons matching GTA San Andreas Mobile style
+    void DrawWeaponSilhouette(float cx, float cy, float s, WeaponId wid, Vec4 col) {
+        if (wid == WeaponId::FISTS) {
+            PushQuad(cx - 8*s, cy - 5*s, cx + 8*s, cy + 5*s, col);
+            PushQuad(cx - 6*s, cy - 8*s, cx - 3*s, cy - 4*s, col);
+            PushQuad(cx - 2*s, cy - 9*s, cx + 1*s, cy - 4*s, col);
+            PushQuad(cx + 2*s, cy - 8*s, cx + 5*s, cy - 4*s, col);
+            PushQuad(cx - 10*s, cy - 1*s, cx - 6*s, cy + 4*s, col);
+        } else if (wid == WeaponId::KNIFE) {
+            PushTri({cx - 12*s, cy + 6*s}, {cx + 12*s, cy - 9*s}, {cx + 6*s, cy + 2*s}, col);
+            PushQuad(cx - 14*s, cy + 3*s, cx - 6*s, cy + 9*s, {col.x*0.7f, col.y*0.6f, col.z*0.5f, col.w});
+        } else if (wid == WeaponId::PISTOL || wid == WeaponId::REVOLVER) {
+            PushQuad(cx - 12*s, cy - 6*s, cx + 12*s, cy - 1*s, col);
+            PushQuad(cx - 12*s, cy - 1*s, cx - 5*s, cy + 10*s, col);
+            if (wid == WeaponId::REVOLVER) PushCircle(cx - 2*s, cy - 1*s, 3.5f*s, col, 10);
+        } else if (wid == WeaponId::UZI || wid == WeaponId::SMG) {
+            PushQuad(cx - 13*s, cy - 6*s, cx + 13*s, cy, col);
+            PushQuad(cx - 2*s, cy, cx + 2*s, cy + 11*s, col); // long magazine
+            PushQuad(cx - 12*s, cy, cx - 7*s, cy + 8*s, col);
+        } else {
+            // Shotgun / Carbine long silhouette
+            PushQuad(cx - 18*s, cy - 5*s, cx + 18*s, cy - 1*s, col);
+            PushQuad(cx - 18*s, cy - 1*s, cx - 10*s, cy + 5*s, col);
+            PushQuad(cx + 1*s, cy - 1*s, cx + 5*s, cy + 7*s, col);
+        }
+    }
+
+    void DrawCrosshairIcon(float cx, float cy, float r, Vec4 col) {
+        PushRing(cx, cy, r * 0.56f, r * 0.72f, col, 20);
+        float t = std::max(1.5f, 1.4f * dp);
+        PushQuad(cx - r * 0.92f, cy - t * 0.5f, cx - r * 0.35f, cy + t * 0.5f, col);
+        PushQuad(cx + r * 0.35f, cy - t * 0.5f, cx + r * 0.92f, cy + t * 0.5f, col);
+        PushQuad(cx - t * 0.5f, cy - r * 0.92f, cx + t * 0.5f, cy - r * 0.35f, col);
+        PushQuad(cx - t * 0.5f, cy + r * 0.35f, cx + t * 0.5f, cy + r * 0.92f, col);
+        PushCircle(cx, cy, 2.0f * dp, col, 8);
+    }
+
+    void DrawCarIcon(float cx, float cy, float s, Vec4 col) {
+        PushQuad(cx - 10*s, cy - 5*s, cx + 10*s, cy + 1*s, col);
+        PushQuad(cx - 13*s, cy, cx + 13*s, cy + 6*s, col);
+        PushCircle(cx - 7*s, cy + 7*s, 3.0f*s, {0.1f, 0.1f, 0.12f, col.w}, 10);
+        PushCircle(cx + 7*s, cy + 7*s, 3.0f*s, {0.1f, 0.1f, 0.12f, col.w}, 10);
+    }
+
+    void DrawRunIcon(float cx, float cy, float s, Vec4 col) {
+        PushCircle(cx + 2*s, cy - 8*s, 3.2f*s, col, 10);
+        PushQuad(cx - 1*s, cy - 4*s, cx + 3*s, cy + 3*s, col);
+        PushTri({cx - 1*s, cy + 2*s}, {cx + 2*s, cy + 2*s}, {cx - 7*s, cy + 10*s}, col);
+        PushTri({cx + 1*s, cy + 2*s}, {cx + 4*s, cy + 2*s}, {cx + 8*s, cy + 9*s}, col);
+    }
+
+    void DrawJumpIcon(float cx, float cy, float s, Vec4 col) {
+        PushTri({cx, cy - 10*s}, {cx - 9*s, cy}, {cx + 9*s, cy}, col);
+        PushQuad(cx - 3.5f*s, cy, cx + 3.5f*s, cy + 9*s, col);
+    }
+
     void RenderMainMenu(const GLShader& sh, float t) {
-        PushQuad(0, 0, scrW, scrH, {0.03f, 0.04f, 0.06f, 0.48f});
+        PushQuad(0, 0, scrW, scrH, {0.03f, 0.04f, 0.06f, 0.45f});
         float lx = 36.0f * dp + safeL;
         float ty = 32.0f * dp + safeT;
 
-        PushQuad(lx, ty, lx + 280.0f * dp, ty + 4.5f * dp, {0.86f, 0.14f, 0.16f, 1.0f});
+        PushQuad(lx, ty, lx + 280.0f * dp, ty + 4.0f * dp, {0.86f, 0.14f, 0.16f, 1.0f});
         DrawText("HANDS UP", lx, ty + 10.0f * dp, 44.0f * dp, {0.98f, 0.96f, 0.92f, 1.0f});
-        DrawText("NO ONE IS UNTOUCHABLE  |  SAN VEYRA 2004", lx, ty + 62.0f * dp, 14.0f * dp, {0.96f, 0.78f, 0.25f, 1.0f});
-        DrawText("Pablo O'conner & Lil Tatang vs Detective Morrison", lx, ty + 84.0f * dp, 12.0f * dp, {0.86f, 0.89f, 0.94f, 0.95f});
+        DrawText("NO ONE IS UNTOUCHABLE  |  SAN VEYRA 2004", lx, ty + 62.0f * dp, 13.5f * dp, {0.96f, 0.78f, 0.25f, 1.0f});
+        DrawText("Pablo O'conner & Lil Tatang vs Detective Morrison", lx, ty + 84.0f * dp, 11.5f * dp, {0.86f, 0.89f, 0.94f, 0.95f});
 
         ComputeMainMenuLayout();
-        DrawButton(btnStartNew, "MULAI CERITA (CHAPTER 1-6)", {0.74f, 0.12f, 0.14f, 0.94f}, {0.98f, 0.80f, 0.28f, 1.0f}, {1, 1, 1, 1}, 14.0f);
-        DrawButton(btnStartFree, "FREE ROAM SAN VEYRA", {0.10f, 0.16f, 0.26f, 0.92f}, {0.42f, 0.68f, 0.98f, 1.0f}, {1, 1, 1, 1}, 14.0f);
+        DrawButton(btnStartNew, "MULAI CERITA (CHAPTER 1-6)", {0.72f, 0.12f, 0.14f, 0.92f}, {0.98f, 0.80f, 0.28f, 1.0f}, {1, 1, 1, 1}, 13.5f);
+        DrawButton(btnStartFree, "FREE ROAM SAN VEYRA", {0.10f, 0.15f, 0.24f, 0.90f}, {0.75f, 0.80f, 0.88f, 0.75f}, {1, 1, 1, 1}, 13.5f);
 
         float pulse = 0.65f + 0.35f * std::sin(t * 2.5f);
-        DrawText("6 Chapters | 4 Endings | Wanted 1-6 | PBR 3D", lx, scrH - safeB - 22.0f * dp, 11.0f * dp, {0.82f, 0.86f, 0.92f, pulse});
+        DrawText("6 Chapters | 4 Endings | Wanted 1-6 | San Veyra Open World", lx, scrH - safeB - 20.0f * dp, 10.5f * dp, {0.82f, 0.86f, 0.92f, pulse});
         if (showFps) {
             char fpsBuf[32];
             std::snprintf(fpsBuf, sizeof(fpsBuf), "%.0f FPS", currentFps);
@@ -371,135 +472,154 @@ public:
 
         ComputeControlsLayout(story, pl);
 
-        // 1. Top-Left Minimap Radar + District + Morrison Meter
+        // 1. GTA SA Corner Radar (Top-Left)
         float lx = 14.0f * dp + safeL;
         float ty = 10.0f * dp + safeT;
-        float mSz = 96.0f * dp;
-        PushQuad(lx, ty, lx + mSz, ty + mSz, {0.04f, 0.06f, 0.09f, 0.80f});
-        PushOutline(lx, ty, lx + mSz, ty + mSz, 1.8f * dp, {0.94f, 0.76f, 0.26f, 0.88f});
+        float mSz = 84.0f * dp;
+        PushQuad(lx, ty, lx + mSz, ty + mSz, {0.06f, 0.08f, 0.11f, 0.82f});
+        PushOutline(lx, ty, lx + mSz, ty + mSz, 2.0f * dp, {0.82f, 0.85f, 0.90f, 0.78f});
 
         float radarRange = 95.0f;
         auto toRadar = [&](Vec3 wp) -> Vec2 {
             float dx = (wp.x - pl->pos.x) / radarRange;
             float dz = (wp.z - pl->pos.z) / radarRange;
-            return { lx + mSz * 0.5f + ClampF(dx, -0.90f, 0.90f) * (mSz * 0.45f),
-                     ty + mSz * 0.5f + ClampF(dz, -0.90f, 0.90f) * (mSz * 0.45f) };
+            return { lx + mSz * 0.5f + ClampF(dx, -0.88f, 0.88f) * (mSz * 0.44f),
+                     ty + mSz * 0.5f + ClampF(dz, -0.88f, 0.88f) * (mSz * 0.44f) };
         };
         for (const auto& a : ents.actors) {
             if (!a.alive || a.role == ActorRole::PLAYER) continue;
             Vec2 rp = toRadar(a.pos);
-            Vec4 dc{0.7f, 0.7f, 0.7f, 0.5f};
-            if (a.role == ActorRole::ALLY_TATANG || a.role == ActorRole::ALLY_GANG) dc = {0.25f, 0.90f, 0.35f, 0.95f};
-            else if (a.role == ActorRole::RIVAL_GANG) dc = {0.98f, 0.62f, 0.14f, 0.95f};
+            Vec4 dc{0.7f, 0.7f, 0.7f, 0.45f};
+            if (a.role == ActorRole::ALLY_TATANG || a.role == ActorRole::ALLY_GANG) dc = {0.22f, 0.88f, 0.36f, 0.95f};
+            else if (a.role == ActorRole::RIVAL_GANG) dc = {0.95f, 0.62f, 0.16f, 0.95f};
             else if (a.role == ActorRole::POLICE_PATROL || a.role == ActorRole::POLICE_TACTICAL ||
                      a.role == ActorRole::SWAT || a.role == ActorRole::DETECTIVE_MORRISON) {
-                dc = (std::fmod(t * 4.5f, 2.0f) > 1.0f) ? Vec4{0.2f, 0.55f, 1.0f, 1.0f} : Vec4{1.0f, 0.22f, 0.22f, 1.0f};
+                dc = (std::fmod(t * 5.0f, 2.0f) > 1.0f) ? Vec4{0.2f, 0.52f, 1.0f, 1.0f} : Vec4{1.0f, 0.22f, 0.22f, 1.0f};
             }
-            PushCircle(rp.x, rp.y, ((a.isMissionTarget || a.role == ActorRole::DETECTIVE_MORRISON) ? 3.5f : 2.2f) * dp, dc, 8);
+            PushCircle(rp.x, rp.y, ((a.isMissionTarget || a.role == ActorRole::DETECTIVE_MORRISON) ? 3.2f : 2.0f) * dp, dc, 8);
         }
         if (const MissionDef* m = story.CurrentMission()) {
             Vec2 mp = toRadar(m->targetPos);
-            PushCircle(mp.x, mp.y, 4.4f * dp, {0.98f, 0.86f, 0.16f, 1.0f}, 12);
+            PushQuad(mp.x - 3.6f*dp, mp.y - 3.6f*dp, mp.x + 3.6f*dp, mp.y + 3.6f*dp, {0.98f, 0.84f, 0.14f, 1.0f});
         }
-        PushCircle(lx + mSz * 0.5f, ty + mSz * 0.5f, 3.6f * dp, {1.0f, 1.0f, 1.0f, 1.0f}, 10);
+        // Player arrow at radar center
+        Vec2 pc{lx + mSz * 0.5f, ty + mSz * 0.5f};
+        Vec2 pf{-std::sin(pl->yaw), std::cos(pl->yaw)}; // Wait: -X right matching screen-aligned radar
+        Vec2 pr{pf.y, -pf.x};
+        PushTri(pc + Vec2{std::sin(pl->yaw), std::cos(pl->yaw)} * (5.2f*dp),
+                pc + Vec2{-std::cos(pl->yaw)*3.2f - std::sin(pl->yaw)*2.5f, std::sin(pl->yaw)*3.2f - std::cos(pl->yaw)*2.5f} * dp,
+                pc + Vec2{ std::cos(pl->yaw)*3.2f - std::sin(pl->yaw)*2.5f,-std::sin(pl->yaw)*3.2f - std::cos(pl->yaw)*2.5f} * dp,
+                {1.0f, 1.0f, 1.0f, 1.0f});
+        (void)pr;
 
         DistrictId d = world.GetDistrict(pl->pos.x, pl->pos.z);
-        DrawText(world.DistrictName(d), lx, ty + mSz + 4.0f * dp, 11.5f * dp, {0.96f, 0.86f, 0.54f, 1.0f});
+        DrawText(world.DistrictName(d), lx, ty + mSz + 4.0f * dp, 10.5f * dp, {0.96f, 0.90f, 0.65f, 1.0f});
+
+        // Clean circular Menu/Pause (||) and Phone (HP) icons beside Radar
+        DrawCirclePad(btnPause, {0.08f, 0.10f, 0.14f, 0.72f}, {0.82f, 0.85f, 0.90f, 0.65f});
+        PushQuad(btnPause.Cx() - 4.5f*dp, btnPause.Cy() - 6.0f*dp, btnPause.Cx() - 1.5f*dp, btnPause.Cy() + 6.0f*dp, {1,1,1,0.92f});
+        PushQuad(btnPause.Cx() + 1.5f*dp, btnPause.Cy() - 6.0f*dp, btnPause.Cx() + 4.5f*dp, btnPause.Cy() + 6.0f*dp, {1,1,1,0.92f});
+
+        DrawCirclePad(btnPhone, {0.10f, 0.36f, 0.22f, 0.78f}, {0.48f, 0.94f, 0.62f, 0.80f});
+        DrawText("HP", btnPhone.Cx() - TextWidth("HP", 11.0f*dp)*0.5f, btnPhone.Cy() - 5.5f*dp, 11.0f*dp, {1,1,1,0.96f});
+
+        // 2. Iconic GTA SA Upper-Right Cluster: Weapon Box + Cash + Health/Armor + 6 Wanted Stars
+        PushQuad(btnWeapon.x0, btnWeapon.y0, btnWeapon.x1, btnWeapon.y1, {0.06f, 0.08f, 0.12f, 0.74f});
+        PushOutline(btnWeapon.x0, btnWeapon.y0, btnWeapon.x1, btnWeapon.y1, 1.6f * dp, {0.85f, 0.88f, 0.94f, 0.72f});
+        const WeaponSpec& ws = kWeapons[int(pl->weapon)];
+        DrawWeaponSilhouette(btnWeapon.Cx(), btnWeapon.Cy() - 5.0f * dp, dp * 1.15f, pl->weapon, {0.96f, 0.96f, 0.98f, 0.95f});
         char buf[128];
-        std::snprintf(buf, sizeof(buf), "Bukti Morrison: %.0f%%", story.evidenceMeter);
-        DrawText(buf, lx, ty + mSz + 19.0f * dp, 10.5f * dp, {0.74f, 0.85f, 1.0f, 0.95f});
+        if (ws.isMelee) std::snprintf(buf, sizeof(buf), "%s", pl->weapon == WeaponId::FISTS ? "FIST" : "KNIFE");
+        else std::snprintf(buf, sizeof(buf), "%d", story.ammo[int(pl->weapon)]);
+        DrawText(buf, btnWeapon.Cx() - TextWidth(buf, 11.0f * dp) * 0.5f, btnWeapon.y1 - 16.0f * dp, 11.0f * dp, {0.96f, 0.84f, 0.36f, 1.0f});
 
-        // 2. Top-Right Cash, Respect, HP, Armor, Wanted Stars (1-6)
-        float rx = scrW - 196.0f * dp - safeR;
-        float rw = 190.0f * dp;
-        float rh = 82.0f * dp;
-        PushQuad(rx, ty, rx + rw, ty + rh, {0.05f, 0.06f, 0.10f, 0.78f});
-        PushOutline(rx, ty, rx + rw, ty + rh, 1.5f * dp, {0.94f, 0.74f, 0.24f, 0.75f});
-
-        std::snprintf(buf, sizeof(buf), "$%d   REP %d", story.cash, story.respect);
-        DrawText(buf, rx + 8.0f * dp, ty + 5.0f * dp, 15.0f * dp, {0.40f, 0.95f, 0.50f, 1.0f});
+        // GTA Cash + Health Bar + Armor Bar + 5-Point Stars cleanly floating to the left of Weapon Box
+        float rx1 = btnWeapon.x0 - 12.0f * dp;
+        float rx0 = rx1 - 134.0f * dp;
+        std::snprintf(buf, sizeof(buf), "$%07d", story.cash);
+        float cw = TextWidth(buf, 16.5f * dp);
+        DrawText(buf, rx1 - cw, ty - 1.0f * dp, 16.5f * dp, {0.24f, 0.86f, 0.38f, 1.0f});
 
         float hpRatio = ClampF(pl->hp / pl->maxHp, 0.0f, 1.0f);
         float armRatio = ClampF(pl->armor / 100.0f, 0.0f, 1.0f);
-        float bx0 = rx + 8.0f * dp, bx1 = rx + rw - 8.0f * dp;
-        float bw = bx1 - bx0;
-        PushQuad(bx0, ty + 27.0f * dp, bx1, ty + 36.0f * dp, {0.22f, 0.06f, 0.06f, 0.92f});
-        PushQuad(bx0, ty + 27.0f * dp, bx0 + bw * hpRatio, ty + 36.0f * dp, {0.90f, 0.20f, 0.22f, 1.0f});
-        PushQuad(bx0, ty + 40.0f * dp, bx1, ty + 47.0f * dp, {0.08f, 0.12f, 0.22f, 0.92f});
-        PushQuad(bx0, ty + 40.0f * dp, bx0 + bw * armRatio, ty + 47.0f * dp, {0.28f, 0.68f, 0.98f, 1.0f});
+        PushQuad(rx0 - 1.5f*dp, ty + 20.0f*dp, rx1 + 1.5f*dp, ty + 30.5f*dp, {0.0f, 0.0f, 0.0f, 0.85f});
+        PushQuad(rx0, ty + 21.5f*dp, rx1, ty + 29.0f*dp, {0.35f, 0.08f, 0.08f, 0.85f});
+        PushQuad(rx0, ty + 21.5f*dp, rx0 + (rx1 - rx0) * hpRatio, ty + 29.0f*dp, {0.82f, 0.16f, 0.18f, 1.0f});
 
+        if (pl->armor > 0.5f) {
+            PushQuad(rx0 - 1.5f*dp, ty + 33.0f*dp, rx1 + 1.5f*dp, ty + 41.0f*dp, {0.0f, 0.0f, 0.0f, 0.85f});
+            PushQuad(rx0, ty + 34.5f*dp, rx1, ty + 39.5f*dp, {0.20f, 0.22f, 0.26f, 0.80f});
+            PushQuad(rx0, ty + 34.5f*dp, rx0 + (rx1 - rx0) * armRatio, ty + 39.5f*dp, {0.86f, 0.90f, 0.96f, 0.95f});
+        }
+
+        // 6 Wanted Stars (real 5-point stars!)
         for (int s = 0; s < 6; ++s) {
-            float sx = rx + 18.0f * dp + s * 29.0f * dp;
-            float sy = ty + 64.0f * dp;
+            float sx = rx1 - 9.0f * dp - (5 - s) * 22.0f * dp;
+            float sy = ty + 54.0f * dp;
             bool lit = s < story.wantedStars;
             bool flashBlue = lit && (std::fmod(t * 5.0f, 2.0f) > 1.0f);
-            Vec4 sc = lit ? (flashBlue ? Vec4{0.24f, 0.55f, 1.0f, 1.0f} : Vec4{0.98f, 0.24f, 0.22f, 1.0f})
-                          : Vec4{0.24f, 0.26f, 0.32f, 0.55f};
-            PushCircle(sx, sy, 8.5f * dp, sc, 10);
+            Vec4 sc = lit ? (flashBlue ? Vec4{0.96f, 0.84f, 0.28f, 1.0f} : Vec4{0.98f, 0.92f, 0.55f, 1.0f})
+                          : Vec4{0.08f, 0.08f, 0.10f, 0.42f};
+            PushStar(sx, sy, 9.2f * dp, 4.0f * dp, {0, 0, 0, lit ? 0.88f : 0.25f});
+            PushStar(sx, sy, 7.6f * dp, 3.2f * dp, sc);
         }
 
         if (showFps) {
             std::snprintf(buf, sizeof(buf), "%.0f FPS", currentFps);
-            DrawText(buf, rx - 56.0f * dp, ty + 4.0f * dp, 12.0f * dp, {0.42f, 0.96f, 0.52f, 0.92f});
+            DrawText(buf, btnWeapon.x1 - TextWidth(buf, 10.5f * dp), btnWeapon.y1 + 5.0f * dp, 10.5f * dp, {0.48f, 0.96f, 0.56f, 0.90f});
         }
 
-        // 3. Top-Center Active Mission Strip (fitted safely between Radar & Cash HUD)
-        float midL = lx + mSz + 10.0f * dp;
-        float midR = rx - 62.0f * dp;
+        // Subtle Center Mission Objective (compact text only, zero bulky banner)
+        float midL = lx + mSz + 52.0f * dp;
+        float midR = rx0 - 12.0f * dp;
         if (const MissionDef* m = story.CurrentMission()) {
-            if (!story.allMissionsFinished && midR - midL > 140.0f * dp) {
+            if (!story.allMissionsFinished && midR - midL > 120.0f * dp) {
                 float cx = (midL + midR) * 0.5f;
-                float mw = std::min(270.0f * dp, midR - midL);
-                PushQuad(cx - mw * 0.5f, ty, cx + mw * 0.5f, ty + 42.0f * dp, {0.04f, 0.05f, 0.09f, 0.78f});
-                DrawText(m->chapterTitle, cx - TextWidth(m->chapterTitle, 10.5f * dp) * 0.5f, ty + 4.0f * dp, 10.5f * dp, {0.98f, 0.80f, 0.26f, 1.0f});
                 std::string obj = story.missionActive
                     ? (std::string(m->title) + " (" + std::to_string(story.missionKills) + "/" + std::to_string(m->targetKills) + ")")
-                    : (std::string("MISI: ") + m->title + " (HP)");
-                float oh = 12.0f * dp;
+                    : (std::string("MISI: ") + m->title + " [HP]");
+                float oh = 11.0f * dp;
                 float ow = TextWidth(obj, oh);
-                if (ow > mw - 12.0f * dp && ow > 1.0f) { oh *= ((mw - 12.0f * dp) / ow); ow = mw - 12.0f * dp; }
-                DrawText(obj, cx - ow * 0.5f, ty + 20.0f * dp, oh, {1, 1, 1, 1});
+                float maxW = midR - midL;
+                if (ow > maxW && ow > 1.0f) { oh *= (maxW / ow); ow = maxW; }
+                DrawText(obj, cx - ow * 0.5f, ty + 2.0f * dp, oh, {0.98f, 0.86f, 0.36f, 0.96f});
             }
         }
-
-        // Police Radio Feed (upper center below Mission Strip)
-        if (!story.radioFeed.empty() && midR - midL > 160.0f * dp) {
+        if (!story.radioFeed.empty() && story.wantedStars >= 1 && midR - midL > 140.0f * dp) {
             const auto& rm = story.radioFeed.back();
-            float rW = std::min(300.0f * dp, midR - midL);
             float cx = (midL + midR) * 0.5f;
-            PushQuad(cx - rW * 0.5f, ty + 46.0f * dp, cx + rW * 0.5f, ty + 66.0f * dp, {0.05f, 0.10f, 0.18f, 0.78f});
-            float rh2 = 10.0f * dp;
+            float rh2 = 9.5f * dp;
             float rw2 = TextWidth(rm.text, rh2);
-            if (rw2 > rW - 10.0f * dp && rw2 > 1.0f) { rh2 *= ((rW - 10.0f * dp) / rw2); rw2 = rW - 10.0f * dp; }
-            DrawText(rm.text, cx - rw2 * 0.5f, ty + 50.0f * dp, rh2, {0.58f, 0.88f, 1.0f, 1.0f});
+            if (rw2 > midR - midL && rw2 > 1.0f) { rh2 *= ((midR - midL) / rw2); rw2 = midR - midL; }
+            DrawText(rm.text, cx - rw2 * 0.5f, ty + 18.0f * dp, rh2, {0.62f, 0.88f, 1.0f, 0.92f});
         }
 
-        // 4. Cutscene Overlay
+        // 3. Cutscene Overlay
         if (story.inCutscene && story.cutsceneCursor < story.cutsceneLines.size()) {
             const auto& dl = story.cutsceneLines[story.cutsceneCursor];
             float bx0 = safeL + 24.0f * dp, bx1 = scrW - safeR - 24.0f * dp;
-            float by0 = scrH - safeB - 124.0f * dp, by1 = scrH - safeB - 16.0f * dp;
-            PushQuad(bx0, by0, bx1, by1, {0.04f, 0.04f, 0.07f, 0.92f});
-            PushOutline(bx0, by0, bx1, by1, 2.0f * dp, {0.96f, 0.78f, 0.26f, 0.95f});
-            DrawText(dl.speaker, bx0 + 16.0f * dp, by0 + 12.0f * dp, 16.0f * dp, {0.98f, 0.80f, 0.28f, 1.0f});
-            DrawText(dl.text, bx0 + 16.0f * dp, by0 + 38.0f * dp, 13.5f * dp, {0.96f, 0.96f, 0.98f, 1.0f});
-            btnCutsceneNext = {bx1 - 134.0f * dp, by1 - 44.0f * dp, bx1 - 12.0f * dp, by1 - 8.0f * dp};
-            btnCutsceneSkip = {bx1 - 224.0f * dp, by1 - 44.0f * dp, bx1 - 142.0f * dp, by1 - 8.0f * dp};
-            DrawButton(btnCutsceneSkip, "SKIP", {0.22f, 0.24f, 0.30f, 0.92f}, {0.7f, 0.75f, 0.82f, 0.8f}, {1, 1, 1, 1}, 12.0f);
-            DrawButton(btnCutsceneNext, "LANJUT >>", {0.74f, 0.14f, 0.16f, 0.96f}, {0.98f, 0.82f, 0.30f, 1.0f}, {1, 1, 1, 1}, 13.0f);
+            float by0 = scrH - safeB - 118.0f * dp, by1 = scrH - safeB - 14.0f * dp;
+            PushQuad(bx0, by0, bx1, by1, {0.04f, 0.04f, 0.07f, 0.90f});
+            PushOutline(bx0, by0, bx1, by1, 1.8f * dp, {0.96f, 0.78f, 0.26f, 0.95f});
+            DrawText(dl.speaker, bx0 + 16.0f * dp, by0 + 12.0f * dp, 15.5f * dp, {0.98f, 0.80f, 0.28f, 1.0f});
+            DrawText(dl.text, bx0 + 16.0f * dp, by0 + 36.0f * dp, 13.0f * dp, {0.96f, 0.96f, 0.98f, 1.0f});
+            btnCutsceneNext = {bx1 - 134.0f * dp, by1 - 42.0f * dp, bx1 - 12.0f * dp, by1 - 8.0f * dp};
+            btnCutsceneSkip = {bx1 - 222.0f * dp, by1 - 42.0f * dp, bx1 - 142.0f * dp, by1 - 8.0f * dp};
+            DrawButton(btnCutsceneSkip, "SKIP", {0.20f, 0.22f, 0.28f, 0.92f}, {0.7f, 0.75f, 0.82f, 0.8f}, {1, 1, 1, 1}, 12.0f);
+            DrawButton(btnCutsceneNext, "LANJUT >>", {0.74f, 0.14f, 0.16f, 0.96f}, {0.98f, 0.82f, 0.30f, 1.0f}, {1, 1, 1, 1}, 12.5f);
             FlushAll(sh);
             return;
         }
 
-        // 5. Final Chapter 6 Ending Choice Overlay
+        // 4. Final Chapter 6 Ending Choice Overlay
         if (story.awaitingFinalChoice) {
             float cx = scrW * 0.5f, cy = scrH * 0.5f;
             float mw = std::min(500.0f * dp, scrW * 0.84f);
             float mh = std::min(300.0f * dp, scrH * 0.82f);
             PushQuad(cx - mw * 0.5f, cy - mh * 0.5f, cx + mw * 0.5f, cy + mh * 0.5f, {0.04f, 0.04f, 0.07f, 0.95f});
-            PushOutline(cx - mw * 0.5f, cy - mh * 0.5f, cx + mw * 0.5f, cy + mh * 0.5f, 2.2f * dp, {0.96f, 0.26f, 0.26f, 1.0f});
+            PushOutline(cx - mw * 0.5f, cy - mh * 0.5f, cx + mw * 0.5f, cy + mh * 0.5f, 2.0f * dp, {0.96f, 0.26f, 0.26f, 1.0f});
             const char* hdr = "CHAPTER 6 - HANDS UP: PILIH TAKDIRMU";
-            DrawText(hdr, cx - TextWidth(hdr, 15.0f * dp) * 0.5f, cy - mh * 0.5f + 14.0f * dp, 15.0f * dp, {0.98f, 0.82f, 0.28f, 1.0f});
+            DrawText(hdr, cx - TextWidth(hdr, 14.5f * dp) * 0.5f, cy - mh * 0.5f + 14.0f * dp, 14.5f * dp, {0.98f, 0.82f, 0.28f, 1.0f});
             const char* labels[4] = {
                 "THE KING: Rebut tahta kriminal San Veyra sendirian",
                 "BROTHERS: Tinggalkan kejahatan bersama Lil Tatang",
@@ -516,13 +636,12 @@ public:
             float rowH = (mh - 64.0f * dp) / 4.0f;
             for (int i = 0; i < 4; ++i) {
                 btnEndingChoice[i] = {cx - mw * 0.44f, rowY + i * rowH, cx + mw * 0.44f, rowY + (i + 1) * rowH - 8.0f * dp};
-                DrawButton(btnEndingChoice[i], labels[i], cols[i], {1, 1, 1, 0.65f}, {1, 1, 1, 1}, 12.5f);
+                DrawButton(btnEndingChoice[i], labels[i], cols[i], {1, 1, 1, 0.65f}, {1, 1, 1, 1}, 12.0f);
             }
             FlushAll(sh);
             return;
         }
 
-        // Ending Banner
         if (story.activeEnding != EndingId::NONE) {
             float cx = scrW * 0.5f;
             const char* etitle = "ENDING";
@@ -530,103 +649,124 @@ public:
             else if (story.activeEnding == EndingId::BROTHERS) etitle = "ENDING: BROTHERS - KELUAR BERSAMA";
             else if (story.activeEnding == EndingId::BEHIND_BARS) etitle = "ENDING: BEHIND BARS - HANDS UP!";
             else if (story.activeEnding == EndingId::NO_MERCY) etitle = "ENDING: NO MERCY - KOTA KEBAKARAN";
-            float bw = 320.0f * dp;
-            PushQuad(cx - bw * 0.5f, ty + 70.0f * dp, cx + bw * 0.5f, ty + 98.0f * dp, {0.06f, 0.06f, 0.10f, 0.90f});
-            DrawText(etitle, cx - TextWidth(etitle, 12.5f * dp) * 0.5f, ty + 77.0f * dp, 12.5f * dp, {0.98f, 0.82f, 0.25f, 1.0f});
+            DrawText(etitle, cx - TextWidth(etitle, 13.0f * dp) * 0.5f, ty + 38.0f * dp, 13.0f * dp, {0.98f, 0.82f, 0.25f, 1.0f});
         }
 
-        // 6. Phone / Empire Management / Options Menu
         if (showPhoneMenu) {
             RenderPhoneMenu(story, world, pl);
             FlushAll(sh);
             return;
         }
 
-        // 7. Centered TPS Crosshair when On-Foot
-        if (pl->vehicleIdx < 0) {
-            float ax = scrW * 0.5f;
-            float ay = scrH * 0.43f;
-            float arm = 7.0f * dp;
-            float gap = 3.5f * dp;
-            float th = 1.6f * dp;
-            Vec4 cc = aimTargetLocked ? Vec4{1.0f, 0.20f, 0.20f, 0.95f} : Vec4{1.0f, 0.98f, 0.92f, 0.82f};
-            PushQuad(ax - arm, ay - th * 0.5f, ax - gap, ay + th * 0.5f, cc);
-            PushQuad(ax + gap, ay - th * 0.5f, ax + arm, ay + th * 0.5f, cc);
-            PushQuad(ax - th * 0.5f, ay - arm, ax + th * 0.5f, ay - gap, cc);
-            PushQuad(ax - th * 0.5f, ay + gap, ax + th * 0.5f, ay + arm, cc);
-            PushCircle(ax, ay, 1.6f * dp, cc, 8);
-        }
-
-        // 8. Bottom-Center Channel 4 News Strip (positioned clear of thumb controls!)
-        float newsX0 = safeL + 165.0f * dp;
-        float newsX1 = scrW - safeR - 205.0f * dp;
-        if (newsX1 - newsX0 > 120.0f * dp) {
-            float ny1 = scrH - safeB - 4.0f * dp;
-            float ny0 = ny1 - 20.0f * dp;
-            PushQuad(newsX0, ny0, newsX1, ny1, {0.04f, 0.05f, 0.09f, 0.82f});
-            PushQuad(newsX0, ny0, newsX0 + 68.0f * dp, ny1, {0.78f, 0.12f, 0.14f, 0.95f});
-            DrawText("CH4 NEWS", newsX0 + 6.0f * dp, ny0 + 4.0f * dp, 10.5f * dp, {1, 1, 1, 1});
-            float th2 = 10.0f * dp;
-            float tw2 = TextWidth(story.newsHeadline, th2);
-            float avail = (newsX1 - newsX0) - 78.0f * dp;
-            if (tw2 > avail && tw2 > 1.0f) th2 *= (avail / tw2);
-            DrawText(story.newsHeadline, newsX0 + 74.0f * dp, ny0 + 4.5f * dp, th2, {0.95f, 0.95f, 0.98f, 0.95f});
-        }
-
-        // 9. Virtual Left Joystick (Floats cleanly under finger if pressed!)
-        Vec2 padC = touch.moveActive ? touch.moveOrigin : padDefaultCenter;
-        PushCircle(padC.x, padC.y, padRadius, {0.06f, 0.08f, 0.13f, touch.moveActive ? 0.56f : 0.40f}, 28);
-        PushRing(padC.x, padC.y, padRadius - 2.6f * dp, padRadius, touch.moveActive ? Vec4{0.96f, 0.78f, 0.28f, 0.92f} : Vec4{0.85f, 0.88f, 0.94f, 0.48f}, 28);
-        Vec2 knob = touch.moveActive ? (padC + touch.moveAxis * padDragRadius) : padC;
-        PushCircle(knob.x, knob.y, 24.0f * dp, touch.moveActive ? Vec4{0.98f, 0.80f, 0.24f, 0.92f} : Vec4{0.92f, 0.76f, 0.28f, 0.76f}, 20);
-        const char* padLbl = (pl->vehicleIdx >= 0) ? "< BELOK >" : "GERAK";
-        DrawText(padLbl, padC.x - TextWidth(padLbl, 10.5f * dp) * 0.5f, padC.y + padRadius - 14.0f * dp, 10.5f * dp, {0.96f, 0.96f, 0.98f, 0.85f});
-
-        // 10. Right Thumb Action Buttons + Top Utility Buttons
-        const WeaponSpec& ws = kWeapons[int(pl->weapon)];
+        // 5. GTA San Andreas Lock-On Health Ring OR Center Aim Crosshair
         bool inCar = (pl->vehicleIdx >= 0);
+        if (!inCar) {
+            if (hasLockRing && (touch.aimHeld || touch.fireHeld)) {
+                Vec4 ringCol = (lockHpRatio > 0.6f) ? Vec4{0.22f, 0.88f, 0.34f, 0.94f}
+                             : (lockHpRatio > 0.3f ? Vec4{0.96f, 0.72f, 0.14f, 0.95f} : Vec4{0.95f, 0.18f, 0.18f, 0.98f});
+                float rIn = std::max(14.0f * dp, lockRingRad - 3.2f * dp);
+                float rOut = rIn + 3.2f * dp;
+                PushRing(lockScreenPos.x, lockScreenPos.y, rIn, rOut, ringCol, 24);
+                PushCircle(lockScreenPos.x, lockScreenPos.y, 2.2f * dp, ringCol, 8);
+            } else if (touch.aimHeld || !ws.isMelee) {
+                float ax = scrW * 0.5f;
+                float ay = scrH * 0.44f;
+                float arm = (touch.aimHeld ? 8.5f : 6.0f) * dp;
+                float gap = 3.0f * dp;
+                float th = 1.5f * dp;
+                Vec4 cc = aimTargetLocked ? Vec4{0.96f, 0.24f, 0.24f, 0.95f}
+                        : (touch.aimHeld ? Vec4{1.0f, 1.0f, 1.0f, 0.90f} : Vec4{1.0f, 1.0f, 1.0f, 0.48f});
+                PushQuad(ax - arm, ay - th * 0.5f, ax - gap, ay + th * 0.5f, cc);
+                PushQuad(ax + gap, ay - th * 0.5f, ax + arm, ay + th * 0.5f, cc);
+                PushQuad(ax - th * 0.5f, ay - arm, ax + th * 0.5f, ay - gap, cc);
+                PushQuad(ax - th * 0.5f, ay + gap, ax + th * 0.5f, ay + arm, cc);
+                PushCircle(ax, ay, 1.4f * dp, cc, 8);
+            }
+        }
+
+        // 6. GTA SA Left Virtual Joystick (Crisp Translucent Ring + Directional Arrows when Driving)
+        Vec2 padC = touch.moveActive ? touch.moveOrigin : padDefaultCenter;
+        PushCircle(padC.x, padC.y, padRadius, {0.06f, 0.08f, 0.11f, touch.moveActive ? 0.46f : 0.28f}, 30);
+        PushRing(padC.x, padC.y, padRadius - 1.8f * dp, padRadius, touch.moveActive ? Vec4{1.0f, 1.0f, 1.0f, 0.72f} : Vec4{1.0f, 1.0f, 1.0f, 0.36f}, 30);
+        if (inCar) {
+            // Subtle GTA driving arrows (< >) inside steering ring
+            PushTri({padC.x - 36*dp, padC.y}, {padC.x - 24*dp, padC.y - 8*dp}, {padC.x - 24*dp, padC.y + 8*dp}, {1,1,1,0.55f});
+            PushTri({padC.x + 36*dp, padC.y}, {padC.x + 24*dp, padC.y - 8*dp}, {padC.x + 24*dp, padC.y + 8*dp}, {1,1,1,0.55f});
+        }
+        Vec2 knob = touch.moveActive ? (padC + touch.moveAxis * padDragRadius) : padC;
+        PushCircle(knob.x, knob.y, 20.0f * dp, {0.10f, 0.12f, 0.16f, 0.72f}, 20);
+        PushRing(knob.x, knob.y, 18.0f * dp, 20.0f * dp, {1.0f, 1.0f, 1.0f, 0.85f}, 20);
+
+        // 7. GTA San Andreas Mobile Right Action Cluster
         if (inCar) {
             bool isCopCar = ents.vehicles[pl->vehicleIdx].isPolice;
             bool sirenOn = ents.vehicles[pl->vehicleIdx].sirenOn;
-            DrawButton(btnFire, "GAS >>", {0.14f, 0.60f, 0.26f, 0.88f}, {0.50f, 0.96f, 0.62f, 1.0f}, {1, 1, 1, 1}, 16.0f, touch.fireHeld);
-            DrawButton(btnJump, "REM / MUNDUR", {0.74f, 0.22f, 0.16f, 0.88f}, {0.98f, 0.74f, 0.28f, 0.95f}, {1, 1, 1, 1}, 12.0f, touch.brakeHeld);
-            DrawButton(btnEnterCar, "KELUAR MOBIL", {0.18f, 0.30f, 0.55f, 0.88f}, {0.55f, 0.80f, 1.0f, 0.95f}, {1, 1, 1, 1}, 12.0f);
+
+            // Sleek Pedals (GAS + BRAKE)
+            auto drawPedal = [&](const TouchButtonRect& rc, Vec4 accent, const char* lbl, bool down) {
+                Vec4 bg = down ? Vec4{accent.x*0.35f, accent.y*0.35f, accent.z*0.35f, 0.88f} : Vec4{0.06f, 0.08f, 0.11f, 0.68f};
+                PushQuad(rc.x0, rc.y0, rc.x1, rc.y1, bg);
+                PushOutline(rc.x0, rc.y0, rc.x1, rc.y1, 1.8f * dp, down ? Vec4{1,1,1,0.95f} : accent);
+                for (int k = 0; k < 3; ++k) {
+                    float py = rc.y0 + (12.0f + k * 14.0f) * dp;
+                    if (py + 5.0f * dp < rc.y1 - 16.0f * dp) {
+                        PushQuad(rc.x0 + 9.0f * dp, py, rc.x1 - 9.0f * dp, py + 4.0f * dp, accent);
+                    }
+                }
+                DrawText(lbl, rc.Cx() - TextWidth(lbl, 10.5f * dp) * 0.5f, rc.y1 - 16.0f * dp, 10.5f * dp, {1,1,1,0.92f});
+            };
+            drawPedal(btnFire, {0.26f, 0.88f, 0.42f, 0.90f}, "GAS", touch.fireHeld);
+            drawPedal(btnJump, {0.92f, 0.28f, 0.26f, 0.90f}, "REM", touch.brakeHeld);
+
+            DrawCirclePad(btnEnterCar, {0.10f, 0.14f, 0.20f, 0.72f}, {0.48f, 0.80f, 1.0f, 0.88f});
+            DrawCarIcon(btnEnterCar.Cx(), btnEnterCar.Cy() - 2*dp, dp * 0.95f, {1,1,1,0.95f});
+
             if (isCopCar) {
-                DrawButton(btnSprint, sirenOn ? "SIRINE: ON" : "SIRINE: OFF",
-                           sirenOn ? Vec4{0.18f, 0.38f, 0.85f, 0.92f} : Vec4{0.14f, 0.16f, 0.24f, 0.82f},
-                           {0.96f, 0.32f, 0.32f, 0.95f}, {1, 1, 1, 1}, 11.5f, sirenOn);
+                DrawCirclePad(btnSprint, {0.12f, 0.18f, 0.34f, 0.75f}, {0.95f, 0.32f, 0.32f, 0.90f}, sirenOn);
+                DrawText("SIR", btnSprint.Cx() - TextWidth("SIR", 10.5f*dp)*0.5f, btnSprint.Cy() - 5.5f*dp, 10.5f*dp, {1,1,1,0.95f});
             }
         } else {
-            DrawButton(btnFire, ws.isMelee ? "PUKUL" : "TEMBAK",
-                       {0.76f, 0.14f, 0.16f, 0.88f}, {0.98f, 0.80f, 0.28f, 0.98f}, {1, 1, 1, 1}, 15.0f, touch.fireHeld);
-            DrawButton(btnJump, "LOMPAT", {0.16f, 0.22f, 0.34f, 0.84f}, {0.62f, 0.78f, 0.96f, 0.90f}, {1, 1, 1, 1}, 12.5f);
-            DrawButton(btnSprint, touch.sprintHeld ? "LARI [ON]" : "LARI",
-                       touch.sprintHeld ? Vec4{0.84f, 0.60f, 0.14f, 0.94f} : Vec4{0.16f, 0.18f, 0.26f, 0.82f},
-                       {0.96f, 0.78f, 0.28f, 0.92f}, {1, 1, 1, 1}, 12.5f, touch.sprintHeld);
-            DrawButton(btnEnterCar, nearCarPrompt ? "NAIK MOBIL!" : "MOBIL",
-                       nearCarPrompt ? Vec4{0.12f, 0.54f, 0.44f, 0.92f} : Vec4{0.14f, 0.22f, 0.34f, 0.70f},
-                       nearCarPrompt ? Vec4{0.46f, 0.98f, 0.72f, 1.0f} : Vec4{0.45f, 0.68f, 0.92f, 0.75f}, {1, 1, 1, 1}, 12.0f, nearCarPrompt);
+            // Circular GTA SA Action Icons
+            DrawCirclePad(btnFire, {0.10f, 0.10f, 0.14f, 0.64f},
+                          touch.fireHeld ? Vec4{1.0f, 0.30f, 0.26f, 0.95f} : Vec4{0.92f, 0.94f, 0.96f, 0.58f}, touch.fireHeld);
+            if (ws.isMelee) DrawWeaponSilhouette(btnFire.Cx(), btnFire.Cy(), dp * 1.45f, pl->weapon, {1,1,1,0.95f});
+            else DrawCrosshairIcon(btnFire.Cx(), btnFire.Cy(), 21.0f * dp, touch.fireHeld ? Vec4{1.0f, 0.88f, 0.35f, 1.0f} : Vec4{1, 1, 1, 0.92f});
+
+            // Dedicated GTA SA Lock-On AIM Circle!
+            DrawCirclePad(btnAim, {0.08f, 0.10f, 0.14f, 0.62f},
+                          touch.aimHeld ? Vec4{1.0f, 0.82f, 0.22f, 0.98f} : Vec4{0.90f, 0.92f, 0.96f, 0.55f}, touch.aimHeld);
+            DrawCrosshairIcon(btnAim.Cx(), btnAim.Cy() - 2*dp, 14.0f * dp, touch.aimHeld ? Vec4{1.0f, 0.32f, 0.28f, 1.0f} : Vec4{0.96f, 0.96f, 0.98f, 0.90f});
+            DrawText("AIM", btnAim.Cx() - TextWidth("AIM", 8.5f*dp)*0.5f, btnAim.Cy() + 11.0f*dp, 8.5f*dp, {1,1,1,0.88f});
+
+            // RUN / SPRINT Circle
+            DrawCirclePad(btnSprint, {0.08f, 0.10f, 0.14f, 0.60f},
+                          touch.sprintHeld ? Vec4{0.98f, 0.78f, 0.24f, 0.95f} : Vec4{0.90f, 0.92f, 0.96f, 0.50f}, touch.sprintHeld);
+            DrawRunIcon(btnSprint.Cx(), btnSprint.Cy(), dp * 1.1f, touch.sprintHeld ? Vec4{1.0f, 0.86f, 0.32f, 1.0f} : Vec4{1,1,1,0.92f});
+
+            // JUMP Circle
+            DrawCirclePad(btnJump, {0.08f, 0.10f, 0.14f, 0.60f}, {0.90f, 0.92f, 0.96f, 0.50f});
+            DrawJumpIcon(btnJump.Cx(), btnJump.Cy(), dp * 1.1f, {1,1,1,0.92f});
+
+            // Contextual CAR Circle (subtle when away, bright cyan when near a vehicle like GTA SA!)
+            float carAlpha = nearCarPrompt ? 1.0f : 0.34f;
+            DrawCirclePad(btnEnterCar, {0.08f, 0.12f, 0.18f, 0.68f},
+                          nearCarPrompt ? Vec4{0.35f, 0.95f, 0.78f, 0.96f} : Vec4{0.85f, 0.90f, 0.96f, 0.45f},
+                          false, carAlpha);
+            DrawCarIcon(btnEnterCar.Cx(), btnEnterCar.Cy(), dp * 1.0f, {1, 1, 1, 0.92f * carAlpha});
         }
 
-        if (ws.isMelee) std::snprintf(buf, sizeof(buf), "%s >>", ws.name);
-        else std::snprintf(buf, sizeof(buf), "%s [%d] >>", ws.name, story.ammo[int(pl->weapon)]);
-        DrawButton(btnWeapon, buf, {0.12f, 0.14f, 0.20f, 0.86f}, {0.94f, 0.76f, 0.26f, 0.90f}, {0.98f, 0.88f, 0.45f, 1.0f}, 11.5f);
-        DrawButton(btnPhone, "HP / MISI", {0.12f, 0.48f, 0.26f, 0.90f}, {0.48f, 0.96f, 0.64f, 0.95f}, {1, 1, 1, 1}, 13.0f);
-        DrawButton(btnPause, "OPT", {0.12f, 0.14f, 0.20f, 0.88f}, {0.75f, 0.78f, 0.86f, 0.82f}, {1, 1, 1, 1}, 13.0f);
-
         if (btnHandsUp.Valid()) {
-            Vec4 hCol = story.arrestPromptActive ? Vec4{0.88f, 0.20f, 0.16f, 0.95f} : Vec4{0.20f, 0.22f, 0.30f, 0.82f};
-            DrawButton(btnHandsUp, "HANDS UP (MENYERAH)", hCol, {0.98f, 0.82f, 0.28f, 1.0f}, {1, 1, 1, 1}, 12.0f, story.arrestPromptActive);
+            Vec4 hCol = story.arrestPromptActive ? Vec4{0.86f, 0.18f, 0.16f, 0.92f} : Vec4{0.14f, 0.16f, 0.22f, 0.76f};
+            DrawButton(btnHandsUp, "HANDS UP (MENYERAH)", hCol, {0.98f, 0.82f, 0.28f, 0.95f}, {1, 1, 1, 1}, 11.5f, story.arrestPromptActive);
         }
 
         if (toastTimer > 0.0f && !toastMsg.empty()) {
-            float th2 = 13.5f * dp;
+            float th2 = 13.0f * dp;
             float tw = TextWidth(toastMsg, th2);
             float tx = (scrW - tw) * 0.5f;
-            float ty2 = scrH * 0.22f;
-            PushQuad(tx - 14.0f * dp, ty2 - 6.0f * dp, tx + tw + 14.0f * dp, ty2 + th2 + 8.0f * dp, {0.04f, 0.05f, 0.09f, 0.88f});
-            PushOutline(tx - 14.0f * dp, ty2 - 6.0f * dp, tx + tw + 14.0f * dp, ty2 + th2 + 8.0f * dp, 1.5f * dp, {0.96f, 0.80f, 0.28f, 0.9f});
-            DrawText(toastMsg, tx, ty2, th2, {0.98f, 0.86f, 0.30f, 1.0f});
+            float ty2 = scrH * 0.82f - safeB;
+            PushQuad(tx - 12.0f * dp, ty2 - 5.0f * dp, tx + tw + 12.0f * dp, ty2 + th2 + 6.0f * dp, {0.04f, 0.05f, 0.08f, 0.84f});
+            DrawText(toastMsg, tx, ty2, th2, {0.98f, 0.88f, 0.34f, 1.0f});
         }
         FlushAll(sh);
     }
